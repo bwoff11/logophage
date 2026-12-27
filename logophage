@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+case "$(uname -s)" in
+  Linux*) app=logophage ;;
+  MINGW*|MSYS*|CYGWIN*) app=logophage.exe ;;
+  *) echo "Logophage supports Windows and Linux." >&2; exit 1 ;;
+esac
+rebuild=false
+if [ "${1-}" = "--rebuild" ]; then
+  rebuild=true
+  shift
+fi
+if [ "$rebuild" = true ] || [ ! -x "bin/$app" ]; then
+  if [ "$rebuild" = true ] || [ ! -x "target/release/$app" ]; then
+    cargo build --release --locked -p logophage
+  fi
+  mkdir -p bin
+  install -m 755 "target/release/$app" "bin/$app"
+fi
+exec "bin/$app" "$@"

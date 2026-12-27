@@ -1,0 +1,35 @@
+[package]
+name = "nou"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["import"]
+import = ["dep:clap", "dep:pdfium-render", "dep:image", "dep:png", "dep:zip", "dep:roxmltree", "dep:scraper", "dep:sha2", "dep:tempfile", "dep:percent-encoding"]
+
+[[bin]]
+name = "nou"
+path = "src/main.rs"
+required-features = ["import"]
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-segmentation = "1.12"
+clap = { version = "4.5", features = ["derive"], optional = true }
+pdfium-render = { version = "0.8.37", optional = true, default-features = false, features = ["pdfium_latest", "image_025"] }
+image = { version = "0.25", optional = true, default-features = false, features = ["jpeg","png"] }
+png = { version = "0.18", optional = true }
+zip = { version = "4", optional = true, default-features = false, features = ["deflate"] }
+roxmltree = { version = "0.20", optional = true }
+scraper = { version = "0.24", optional = true, default-features = false }
+sha2 = { version = "0.10", optional = true }
+tempfile = { workspace = true, optional = true }
+percent-encoding = { version = "2", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true

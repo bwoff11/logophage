@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Exact citation of a passage in one Noumenon edition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["edition", "block", "quote"],
+  "properties": {
+    "edition": {"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "block": {"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "quote": {"type":"string","minLength":1,"description":"Copy the exact text, preserving punctuation and spaces."},
+    "prefix": {"type":"string","minLength":1,"description":"Exact text immediately before the quote, when needed."},
+    "suffix": {"type":"string","minLength":1,"description":"Exact text immediately after the quote, when needed."}
+  }
+}

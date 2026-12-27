@@ -1,0 +1,22 @@
+[package]
+name = "logophage"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+nou = { path = "../format", default-features = false }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tiny_http = "0.12"
+fontdb = "0.23"
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+wry = { version = "0.52", default-features = false, features = ["protocol"] }
+tao = "0.34"
+
+[dev-dependencies]
+tempfile.workspace = true

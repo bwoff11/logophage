@@ -1,0 +1,4 @@
+interface:
+  display_name: "Convert to Noumenon"
+  short_description: "Convert local books into validated Logophage editions"
+  default_prompt: "Use $convert-to-nou to convert this local book to .nou and report anything that needs review."
