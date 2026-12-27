@@ -14,6 +14,12 @@ nou outline ".work/first.nou"
 
 Inspect `first.nou.review.json`. Each page reports the extraction engine, character counts, removed margins, and first and last blocks. Compare sample passages against the PDF, especially columns, hyphenated words, footnotes, running heads and mathematics. A count of every page proves coverage. It says nothing about spelling or reading order.
 
+## Printed contents
+
+Automatic import can retain native links below **Contents** or **Table of Contents**. A continuation page must repeat a recognized column header such as **Chapter Page**. Only the trailing printed number becomes a link. The original wording, dotted leaders and scan stay intact.
+
+The annotation must cover a unique decimal or Roman page label at the end of a source line and point to a later page with the same label and matching bookmark coordinates. The source line must correspond to one complete block. Rows merged during reflow, external actions and ambiguous targets remain plain text. Imports with `--ocr` or `--profile` skip this step. Use a reviewed `contents` mapping for exceptions.
+
 ## Local OCR
 
 In **Add books**, expand **Book details** for a PDF and select **Run local OCR on this PDF**. Install Tesseract and the language data first. The desktop reader looks in `Program Files\Tesseract-OCR` on Windows and `/usr/bin` or `/usr/local/bin` on Linux. Set `NOU_TESSERACT` to the full path of `tesseract.exe` or `tesseract` before starting Logophage to use another installation.

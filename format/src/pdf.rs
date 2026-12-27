@@ -1,4 +1,6 @@
 //! PDF reflow is a transcription. Every block also points to its physical page.
+mod links;
+
 use crate::{
     convert::{BookBuilder, identity},
     ocr::{Engine, Line, read_json},
@@ -561,12 +563,14 @@ struct Opening {
     id: usize,
     parent: Option<usize>,
     section: Section,
+    point: Option<links::Point>,
 }
 
 fn outline(
     book: &mut BookBuilder,
     doc: &PdfDocument<'_>,
     profile: &mut Profile,
+    collect_points: bool,
 ) -> HashMap<usize, Vec<Opening>> {
     let mut pages: HashMap<usize, Vec<Opening>> = HashMap::new();
     let mut seen = HashMap::new();
@@ -577,7 +581,8 @@ fn outline(
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let index = bm.destination().and_then(|dest| dest.page_index().ok());
+        let destination = bm.destination();
+        let index = destination.as_ref().and_then(|dest| dest.page_index().ok());
         let Some(index) = index.filter(|&n| n < doc.pages().len() && !title.is_empty()) else {
             book.warn("outline", "Check bookmarks without a local page or title.");
             continue;
@@ -589,6 +594,8 @@ fn outline(
         // starts within one page cannot be placed using page numbers alone.
         if let Some(prev) = entries.last() {
             if parent != Some(prev.id) {
+                // A dropped sibling makes page-level navigation ambiguous.
+                entries[0].point = None;
                 book.warn(
                     &page.to_string(),
                     "Multiple bookmarks start here. Check section breaks.",
@@ -601,6 +608,10 @@ fn outline(
         entries.push(Opening {
             id: i,
             parent,
+            point: destination
+                .as_ref()
+                .filter(|_| collect_points)
+                .and_then(links::point),
             section: Section {
                 title: Some(title),
                 role,
@@ -616,6 +627,7 @@ fn outline(
             entries.push(Opening {
                 id: usize::MAX,
                 parent: None,
+                point: None,
                 section,
             });
         }
@@ -907,7 +919,9 @@ pub fn import(
             .map(|name| json!({"role":"author","name":name}))
             .collect()
     });
-    let mut sections = outline(book, &doc, &mut options);
+    let automatic = profile.is_none() && ocr.is_none();
+    let mut sections = outline(book, &doc, &mut options, automatic);
+    let mut automatic = (automatic && !sections.is_empty()).then(links::Contents::default);
     book.warn("edition", "Compare reflow against the supplied page images. Paragraphs and reading order are inferred.");
 
     // Count recurring running heads before removing any text. Keep only
@@ -940,15 +954,23 @@ pub fn import(
     for (index, mut text) in pages.into_iter().enumerate() {
         let n = index + 1;
         progress("scan", n);
+        let page = doc.pages().get(index as PdfPageIndex)?;
         let mut title = None;
         if let Some(entries) = sections.remove(&n) {
+            let links = automatic
+                .as_mut()
+                .map(|toc| toc.targets(n, page.label()))
+                .unwrap_or_default();
             for entry in entries {
+                let id = entry.id;
                 title = ancestry.open(book, entry)?;
+                for link in links.iter().filter(|l| l.target == id) {
+                    link.attach(book);
+                }
             }
         } else if n == 1 {
             book.section(None, "section", None);
         }
-        let page = doc.pages().get(index as PdfPageIndex)?;
         let label = text.label;
         let data = raster(&page, includes(&options.monochrome, n))
             .with_context(|| format!("rendering PDF page {n}"))?;
@@ -1023,6 +1045,11 @@ pub fn import(
             }
             book.block((!value.is_empty()).then_some(&value), "figure", extra);
         } else {
+            if let Some(toc) = &mut automatic {
+                if !suspect && text.engine == "embedded" {
+                    toc.collect(&page, n, body_start, &blocks, &sections);
+                }
+            }
             for block in &blocks {
                 let mut extra = json!({"source":source});
                 if !block.marks.is_empty() {
@@ -1225,6 +1252,7 @@ mod tests {
         let opening = |id, parent| Opening {
             id,
             parent,
+            point: None,
             section: Section {
                 credits: Some(vec![json!({"role":"editor","name":"N. Example"})]),
                 ..Section::default()
