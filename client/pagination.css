@@ -1,0 +1,117 @@
+#settings {
+  max-height: 90dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#settings .typeRow + .typeRow {
+  margin-top: 14px;
+}
+#settings .switch button {
+  padding: 6px 10px;
+}
+#settings .switch {
+  flex-wrap: wrap;
+}
+#layoutModes,
+#textStyle .switch {
+  justify-content: end;
+}
+#readingStats {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  min-width: max-content;
+  padding-inline: 3px;
+}
+#readingStats:hover {
+  color: var(--active);
+}
+#paper.justify .paragraph {
+  text-align: justify;
+}
+#paper.hyphens .paragraph {
+  hyphens: auto;
+}
+#paper.indent .paragraph {
+  margin-bottom: 0.15em;
+}
+#paper.indent .paragraph + .paragraph {
+  text-indent: 1.4em;
+}
+
+/* The chapter stays one selectable DOM tree. A turn advances a whole set
+   of columns. Never break the underlying block IDs or their text ranges. */
+#viewport.paged {
+  overflow: hidden;
+  --inset: clamp(16px, 4.1vh, 48px);
+  padding-block: var(--inset);
+  touch-action: pan-y pinch-zoom;
+}
+#viewport.paged #paper {
+  position: relative;
+  padding: 0;
+  margin: 0 auto;
+  height: 100%;
+  width: min(var(--width), calc(100% - clamp(40px, 7vw, 128px)));
+  column-count: 1;
+  column-gap: 56px;
+  column-fill: auto;
+  overflow: hidden;
+  orphans: 2;
+  widows: 2;
+  scroll-behavior: auto;
+}
+#viewport.spread #paper {
+  width: min(calc(2 * var(--width) + 56px), calc(100% - clamp(44px, 6vw, 120px)));
+  column-count: 2;
+  column-rule: 1px solid var(--rule);
+}
+/* A spare last column lets a final left page align without sliding back. */
+#viewport.spread #paper::after {
+  content: "";
+  display: block;
+  break-before: column;
+  height: 1px;
+}
+.paged .article-head,
+.paged .heading {
+  break-after: avoid;
+}
+.paged .article-head {
+  margin-bottom: 1.5em;
+}
+.paged .article-head h1 {
+  font-size: clamp(28px, 1.86em, 48px);
+}
+.paged .folio {
+  display: none;
+}
+.paged .figure img {
+  max-height: var(--plate-height);
+  object-fit: contain;
+}
+.paged .enlarge,
+.paged summary,
+.paged .contents-row {
+  break-inside: avoid;
+}
+.paged .chapter-end {
+  display: none;
+}
+.paged .block.code {
+  white-space: pre-wrap;
+  overflow: visible;
+}
+.paged .block.figure:first-child {
+  margin-top: 0;
+}
+.paged .leaf {
+  position: static;
+}
+@media (max-width: 600px) {
+  #settings .switch button {
+    padding-inline: 7px;
+  }
+  #settings .typeRow {
+    gap: 5px;
+  }
+}

@@ -90,6 +90,10 @@ pub(crate) fn asset(row: &Value) -> Result<()> {
         .unwrap()
         .saturating_mul(row["height"].as_u64().unwrap());
     ensure!(pixels <= 90_000_000, "image exceeds 90 megapixels");
+    ensure!(
+        row["bytes"].as_u64().unwrap() <= 512 * 1024 * 1024,
+        "image exceeds 512 MiB"
+    );
     Ok(())
 }
 

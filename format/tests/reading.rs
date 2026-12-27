@@ -1,6 +1,6 @@
 use nou::{
     Book, anchors,
-    reading::{Request, Request::*, run},
+    reading::{Request, Request::*, resolve_lines, run},
 };
 use serde_json::{Value, json};
 use std::{io::Write, path::Path};
@@ -22,7 +22,7 @@ fn fixture(rows: &[Value]) -> Book {
 
 fn rows(book: &Book, request: Request<'_>) -> Vec<Value> {
     let budget = match &request {
-        Read { budget, .. } => *budget,
+        Read { budget, .. } | Around { budget, .. } => *budget,
         _ => usize::MAX,
     };
     let mut output = Vec::new();
@@ -91,6 +91,56 @@ fn outline_and_windows_preserve_reading_order_and_credits() {
     assert_eq!(context["notes"][0]["type"], "note");
     assert_eq!(context["notes"][0]["target"]["block"], "m1");
     assert_eq!(context["notes"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn neighborhoods_count_blocks_only_and_keep_each_sections_context() {
+    let book = example("tide-marks");
+    let around = |block, radius| {
+        rows(
+            &book,
+            Around {
+                block,
+                radius,
+                budget: 1024,
+            },
+        )
+    };
+    let frames = around("m1", 1);
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0]["path"][1]["id"], "print");
+    assert_eq!(frames[0]["blocks"].as_array().unwrap().len(), 1);
+    assert_eq!(frames[0]["blocks"][0]["id"], "p2");
+    assert_eq!(frames[1]["path"][1]["id"], "moon");
+    assert_eq!(frames[1]["path"][1]["lang"], "zh");
+    assert_eq!(frames[1]["blocks"][0]["id"], "m1");
+    assert_eq!(frames[1]["blocks"][0]["notes"][0]["id"], "n1");
+    assert_eq!(frames[1]["blocks"][1]["id"], "m2");
+    let one = around("log", 0);
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0]["blocks"][0]["id"], "log");
+    let full = rows(
+        &book,
+        Read {
+            budget: 1024,
+            section: None,
+        },
+    );
+    assert_eq!(around("m2", usize::MAX), full);
+    for block in ["moon", "n1", "missing"] {
+        assert!(
+            run(
+                &book,
+                Around {
+                    block,
+                    radius: 1,
+                    budget: 1024
+                },
+                std::io::sink()
+            )
+            .is_err()
+        );
+    }
 }
 
 #[test]
@@ -247,6 +297,56 @@ fn words_and_repeated_matches_resolve_to_exact_spans() {
 }
 
 #[test]
+fn repeated_quotes_keep_whole_graphemes_at_context_boundaries() {
+    for (text, field, context) in [
+        ("👩🏽‍💻Stay. Stay.", "prefix", "👩🏽‍💻"),
+        ("Stay👩🏽‍💻Stay", "suffix", "👩🏽‍💻"),
+        ("a\u{301}12345Stay. Stay.", "prefix", "a\u{301}12345"),
+    ] {
+        let at = text.find("Stay").unwrap();
+        let selected = at..at + 4;
+        let citation = anchors::selector(text, selected.clone()).unwrap();
+        assert_eq!(citation[field], context);
+        assert_eq!(anchors::locate(text, &citation).unwrap(), selected);
+    }
+}
+
+#[test]
+fn streams_citations_in_input_order_and_stops_at_the_first_invalid_line() {
+    let book = example("tide-marks");
+    let first = rows(&book, Find("one up"));
+    assert!(first.is_empty(), "translations are notes, not block text");
+    let moon = &rows(&book, Find("月亮"))[0];
+    let sand = &rows(&book, Find("sand"))[0];
+    let input = format!("{moon}\r\n{sand}\r\n{moon}");
+    let mut output = vec![];
+    resolve_lines(&book, input.as_bytes(), &mut output).unwrap();
+    let mut expected = vec![];
+    for citation in [moon, sand, moon] {
+        run(&book, Resolve(citation), &mut expected).unwrap();
+    }
+    assert_eq!(output, expected);
+    let mut valid = vec![];
+    run(&book, Resolve(moon), &mut valid).unwrap();
+    for invalid in [
+        "",
+        "not JSON",
+        r#"{"edition":"e","edition":"e"}"#,
+        r#"{"edition":"other","block":"m1","quote":"月亮"}"#,
+        r#"{"edition":"tide-marks.1","block":"m1","quote":"wrong"}"#,
+        r#"{"edition":"tide-marks.1","block":"moon","quote":"月亮"}"#,
+    ] {
+        let input = format!("{moon}\n{invalid}\n{sand}\n");
+        output.clear();
+        let err = resolve_lines(&book, input.as_bytes(), &mut output).unwrap_err();
+        assert!(err.to_string().contains("citation line 2"));
+        assert_eq!(output, valid);
+    }
+    assert!(resolve_lines(&book, &b""[..], std::io::sink()).is_ok());
+    assert!(resolve_lines(&book, input.as_bytes(), &mut [0u8; 1][..]).is_err());
+}
+
+#[test]
 fn rejects_bad_lookups_citations_and_insufficient_budgets() {
     let book = example("last-crossing");
     let ambiguous = json!({"edition":"last-crossing.en.1","block":"b2","quote":"Stay"});
@@ -345,4 +445,27 @@ fn cli_reads_sections_and_resolves_search_hits_from_stdin_or_file() {
         nou(&["resolve", file, source.path().to_str().unwrap()], None),
         context
     );
+    writeln!(source, "{}", hits[0]).unwrap();
+    let from_file = nou(
+        &["resolve", file, "--jsonl", source.path().to_str().unwrap()],
+        None,
+    );
+    assert_eq!(from_file[0], context[0]);
+    assert_eq!(from_file[1]["citation"], hits[0]);
+    assert_eq!(nou(&["resolve", file, "--jsonl"], Some(&hits[1])), context);
+    let local = nou(&["read", file, "--around", "b2", "--radius", "0"], None);
+    assert_eq!(local[0]["blocks"].as_array().unwrap().len(), 1);
+    assert_eq!(local[0]["blocks"][0]["id"], "b2");
+    for args in [
+        vec!["read", file, "--radius", "0"],
+        vec!["read", file, "--around", "b2", "--section", "landing"],
+        vec!["resolve", file, source.path().to_str().unwrap()],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_nou"))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "accepted {args:?}");
+        assert!(output.stdout.is_empty());
+    }
 }

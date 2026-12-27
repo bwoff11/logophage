@@ -1,12 +1,18 @@
 //! Opt-in, local PDF OCR. Cache coordinates are in points from the top left.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use pdfium_render::prelude::PdfPage;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     env, fs,
-    io::Seek,
+    io::{Read, Seek},
     path::{Path, PathBuf},
     process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 
 #[derive(Debug, Deserialize)]
@@ -45,7 +51,11 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
 
 pub enum Engine {
     Cache(PathBuf),
-    Tesseract { program: PathBuf, lang: String },
+    Tesseract {
+        program: PathBuf,
+        lang: String,
+        cancelled: Arc<AtomicBool>,
+    },
 }
 
 impl Engine {
@@ -67,16 +77,32 @@ impl Engine {
             name.eq_ignore_ascii_case("tesseract") || name.eq_ignore_ascii_case("tesseract.exe"),
             "expected a source-matched OCR directory or the Tesseract executable"
         );
+        // The desktop reader keeps an empty stdin pipe open until cancelled.
+        // Standalone CLI conversions never touch the caller's stdin.
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if env::var_os("NOU_READER_PIPE").is_some() {
+            let flag = Arc::clone(&cancelled);
+            thread::Builder::new().spawn(move || {
+                let _ = std::io::stdin().read(&mut [0]);
+                flag.store(true, Ordering::Relaxed);
+            })?;
+        }
         Ok(Self::Tesseract {
             program: path.to_owned(),
             lang: env::var("NOU_OCR_LANG").unwrap_or_else(|_| "eng".into()),
+            cancelled,
         })
     }
 
     pub fn recognize(&self, number: usize, page: &PdfPage<'_>) -> Result<Recognition> {
         let result: Recognition = match self {
             Self::Cache(dir) => read_json(&dir.join(format!("{number}.json")))?,
-            Self::Tesseract { program, lang } => {
+            Self::Tesseract {
+                program,
+                lang,
+                cancelled,
+            } => {
+                ensure!(!cancelled.load(Ordering::Relaxed), "OCR cancelled");
                 let bitmap = crate::pdf::render(page, 4.0, 3200)?.into_luma8();
                 let (w, h) = bitmap.dimensions();
                 let sx = page.width().value / w as f32;
@@ -93,19 +119,13 @@ impl Engine {
                 writer.finish()?;
                 input.rewind()?;
                 let dpi = (72.0 / sy).round().clamp(70., 2400.) as u32;
-                let output = Command::new(program)
+                let mut command = Command::new(program);
+                command
                     .args(["stdin", "stdout", "-l", lang, "--dpi", &dpi.to_string()])
                     .args(["--psm", "3", "-c", "tessedit_create_tsv=1"])
-                    .stdin(input)
-                    .output()
-                    .with_context(|| format!("running local OCR with {}", program.display()))?;
-                ensure!(
-                    output.status.success(),
-                    "Tesseract failed ({}) {}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stderr).trim()
-                );
-                parse_tsv(number, &String::from_utf8(output.stdout)?, sx, sy)?
+                    .stdin(input);
+                let data = run_ocr(command, cancelled, Duration::from_secs(120))?;
+                parse_tsv(number, &data, sx, sy)?
             }
         };
         ensure!(
@@ -128,6 +148,54 @@ impl Engine {
         }
         Ok(result)
     }
+}
+
+/// Keep the streams off the heap while the child runs. A stalled OCR process
+/// must never block the converter on a pipe read or leave a worker behind.
+fn run_ocr(mut command: Command, cancelled: &AtomicBool, timeout: Duration) -> Result<String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let mut output = tempfile::tempfile()?;
+    let mut errors = tempfile::tempfile()?;
+    let mut child = command
+        .stdout(output.try_clone()?)
+        .stderr(errors.try_clone()?)
+        .spawn()
+        .context("running local OCR with Tesseract")?;
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if !cancelled.load(Ordering::Relaxed) && start.elapsed() < timeout => {
+                thread::sleep(Duration::from_millis(40));
+            }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                result.context("waiting for Tesseract")?;
+                ensure!(!cancelled.load(Ordering::Relaxed), "OCR cancelled");
+                bail!("Tesseract timed out after {} seconds", timeout.as_secs());
+            }
+        }
+    };
+    if !status.success() {
+        errors.rewind()?;
+        let mut message = Vec::new();
+        errors.take(4096).read_to_end(&mut message)?;
+        bail!(
+            "Tesseract failed ({status}) {}",
+            String::from_utf8_lossy(&message).trim()
+        );
+    }
+    ensure!(
+        output.metadata()?.len() <= 16 * 1024 * 1024,
+        "Oversized Tesseract response"
+    );
+    output.rewind()?;
+    Ok(std::io::read_to_string(output)?)
 }
 
 /// Tesseract emits word records (level 5) in reading order. Group by block,
@@ -153,10 +221,10 @@ fn parse_tsv(page: usize, data: &str, sx: f32, sy: f32) -> Result<Recognition> {
             continue;
         }
         let key = (cells[2], cells[3], cells[4]);
-        let x = cells[6].parse::<f32>()? * sx;
-        let y = cells[7].parse::<f32>()? * sy;
-        let right = x + cells[8].parse::<f32>()? * sx;
-        let bottom = y + cells[9].parse::<f32>()? * sy;
+        let x = cells[6].parse::<u32>()? as f32 * sx;
+        let y = cells[7].parse::<u32>()? as f32 * sy;
+        let right = x + cells[8].parse::<u32>()? as f32 * sx;
+        let bottom = y + cells[9].parse::<u32>()? as f32 * sy;
         if previous == Some(key) {
             let line = lines.last_mut().unwrap();
             line.text.push(' ');
@@ -171,7 +239,12 @@ fn parse_tsv(page: usize, data: &str, sx: f32, sy: f32) -> Result<Recognition> {
             });
             previous = Some(key);
         }
-        total += cells[10].parse::<f32>()?;
+        let confidence = cells[10].parse::<f32>()?;
+        ensure!(
+            (0.0..=100.0).contains(&confidence),
+            "invalid Tesseract word confidence"
+        );
+        total += confidence;
         words += 1;
     }
     Ok(Recognition {
@@ -202,6 +275,8 @@ mod tests {
         assert!(result.lines[2].first);
         assert_eq!(result.lines[2].text, "Ω");
         assert!(parse_tsv(1, "wrong output", 1., 1.).is_err());
+        assert!(parse_tsv(1, &data.replace("91.0", "102.0"), 1., 1.).is_err());
+        assert!(parse_tsv(1, &data.replace("22", "-22"), 1., 1.).is_err());
     }
 
     #[test]

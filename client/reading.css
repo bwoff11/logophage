@@ -1,0 +1,638 @@
+/* Navigation frames the text. Book pages keep their own type and measure. */
+#shelf {
+  padding-inline: 17px;
+  --label: color-mix(in srgb, var(--rail-ink) 72%, var(--rail));
+}
+#shelf .brand {
+  padding: 0 8px;
+  height: 72px;
+  border: 0;
+  position: relative;
+}
+#shelf .brand::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 10px;
+  right: 10px;
+  height: 1px;
+  background: var(--line);
+}
+#shelf .home {
+  gap: 8px;
+  padding: 4px 2px;
+  line-height: 1;
+  font-size: 26px;
+  letter-spacing: -1px;
+}
+#shelf .home img {
+  width: 33px;
+  height: 33px;
+}
+#book {
+  gap: 14px;
+  padding: 23px 10px 21px;
+  border-radius: 12px;
+  min-height: 124px;
+}
+#book strong {
+  font: normal 18.5px/1.22 var(--serif);
+  letter-spacing: -0.02em;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+}
+#book #author {
+  color: var(--label);
+  line-height: 1.34;
+  margin-top: 7px;
+}
+#book #bookBinding {
+  flex: none;
+  width: 52px;
+  height: 78px;
+  border-radius: 2px 4px 4px 2px;
+  box-shadow: 0 4px 13px #0003;
+}
+#switchIcon {
+  display: none;
+}
+#tabs {
+  border-bottom: 1px solid var(--line);
+  margin: 0 10px 15px;
+  justify-content: space-between;
+  gap: 8px;
+}
+#tabs button {
+  min-width: 0;
+  color: var(--label);
+  font-size: 13px;
+  padding: 10px 1px 12px;
+  font-weight: 550;
+  line-height: 1.3;
+}
+#tabs button[aria-pressed="true"] {
+  color: var(--rail-ink);
+}
+#chapterSearch {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  margin: 0 8px 12px;
+  padding: 0 11px;
+  background: var(--soft);
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  color: var(--label);
+}
+#chapterSearch i {
+  display: flex;
+  flex: none;
+}
+#chapterSearch svg {
+  width: 15px;
+  height: 15px;
+}
+#chapterSearch:focus-within {
+  box-shadow: 0 0 0 1px var(--gold);
+}
+#chapterFilter {
+  margin: 0;
+  background: none;
+  border: none;
+  min-width: 0;
+  padding: 9px 0;
+  flex: 1;
+  outline: none;
+  font-size: 13px;
+}
+#chapterFilter::placeholder {
+  color: var(--label);
+}
+#shelf nav {
+  margin-right: -7px;
+  scroll-padding-block: 8px;
+}
+#shelf nav:not(#notes) button {
+  padding-block: 10px;
+  gap: 14px;
+  line-height: 1.48;
+  font-size: 13.5px;
+  color: color-mix(in srgb, var(--rail-ink) 87%, var(--rail));
+}
+#shelf nav:not(#notes) button[aria-current="true"] {
+  background: color-mix(in srgb, var(--rail-ink) 10%, transparent);
+  color: var(--gold);
+  font-weight: 600;
+}
+#shelf nav:not(#notes) button small {
+  text-align: right;
+  flex: none;
+  font-size: 12px;
+}
+#shelf nav:not(#notes) button[aria-current="true"] small {
+  color: inherit;
+}
+#tools,
+footer {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+  padding-inline: clamp(16px, 2.5vw, 40px);
+}
+#tools {
+  background: var(--page);
+}
+#runningBook {
+  grid-column: 2;
+  font: 500 15px var(--sans);
+  max-width: 40cqw;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  text-align: center;
+}
+#tools.noScans #runningTitle {
+  display: none;
+}
+#tools .actions > button {
+  padding: 7px;
+  min-width: 36px;
+  height: 36px;
+}
+#tools .actions:last-child {
+  gap: 8px;
+}
+#tools .actions svg {
+  width: 19px;
+  height: 19px;
+}
+#tools #returnLink {
+  gap: 4px;
+  font-weight: 500;
+}
+#tools #returnLink svg {
+  width: 16px;
+  height: 16px;
+}
+#tools #typeButton {
+  font-size: 19px;
+  letter-spacing: -0.6px;
+}
+#tools #pin[aria-pressed="true"] {
+  color: var(--active);
+}
+#tools #view,
+#tools #findSteps {
+  grid-column: 2;
+  justify-self: center;
+}
+#tools .switch button {
+  height: 32px;
+  padding-inline: 14px;
+}
+#tools .switch {
+  padding: 3px;
+  gap: 3px;
+  border-radius: 11px;
+}
+#tools .switch button[aria-pressed="true"] {
+  box-shadow:
+    0 1px 4px #101c181a,
+    0 0 0 1px #101c1805;
+}
+#tools #findSteps button {
+  padding-inline: 9px;
+}
+#tools #runningTitle {
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 0;
+}
+#tools #searchButton,
+#panel,
+#pin,
+#focus {
+  flex: none;
+}
+#viewport:not(.paged) {
+  scrollbar-gutter: stable both-edges;
+}
+#paper {
+  text-rendering: optimizeLegibility;
+}
+#paper .article-head {
+  margin-bottom: 1.85em;
+}
+#paper h1 {
+  line-height: 1.14;
+  letter-spacing: -0.034em;
+  margin: 15px 0 13px;
+  font-weight: normal;
+}
+.kicker,
+.numberline {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  font: 600 11px/1.3 var(--sans);
+  text-transform: uppercase;
+  letter-spacing: 0.19em;
+  color: var(--accent);
+}
+#paper h1:dir(rtl),
+#paper .heading:dir(rtl) {
+  letter-spacing: normal;
+}
+#paper .block:dir(rtl):not(.figure),
+#chapters span:dir(rtl) {
+  text-align: start;
+}
+.numberline {
+  margin-bottom: 16px;
+}
+.numberline::before {
+  content: "";
+  width: 30px;
+  height: 1px;
+  background: currentColor;
+}
+#paper h1:has(.numberline) {
+  margin-top: 0;
+}
+.byline {
+  font: normal 15px/1.48 var(--sans);
+  color: var(--muted);
+}
+#paper .heading {
+  text-wrap: balance;
+  font-size: 1.25em;
+}
+#paper .folio {
+  color: color-mix(in srgb, var(--muted) 86%, var(--page));
+}
+#paper .folio:hover {
+  color: var(--active);
+}
+#paper .drop::first-letter {
+  font-size: 3.4em;
+}
+#paper .quotation {
+  border-inline-start-color: color-mix(in srgb, var(--active) 35%, var(--page));
+  font-size: 0.96em;
+}
+footer .pager {
+  justify-self: center;
+  gap: 1px;
+}
+footer .pager button {
+  padding-inline: 8px;
+}
+footer .status {
+  gap: 12px;
+  min-width: 0;
+}
+#where {
+  min-width: 84px;
+  font-weight: 600;
+}
+#chapterTitle {
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+}
+#readingStats {
+  color: var(--active);
+  font-weight: 550;
+  white-space: nowrap;
+}
+#percent {
+  color: var(--active);
+}
+#progress {
+  top: -8px;
+}
+#progress::-webkit-slider-runnable-track {
+  height: 2px;
+}
+#progress::-webkit-slider-thumb {
+  opacity: 0;
+  margin-top: -4px;
+  transition: opacity 0.14s;
+}
+#progress:hover::-webkit-slider-thumb,
+#progress:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+#progress::-moz-range-thumb {
+  border: 0;
+  width: 10px;
+  height: 10px;
+  background: var(--active);
+}
+#tools button:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline-color: var(--active);
+}
+#shelf button:focus-visible,
+.libraryHead button:focus-visible {
+  outline-color: var(--gold);
+}
+#shelf .home:focus-visible {
+  outline-offset: 3px;
+}
+#settings {
+  width: min(92vw, 768px);
+  padding: 26px 30px 30px;
+}
+#settings header {
+  margin: 0 0 24px;
+  gap: 10px;
+}
+dialog header h2 {
+  font-size: 27px;
+  letter-spacing: -0.032em;
+}
+dialog header > button {
+  color: var(--muted);
+  padding: 6px;
+  min-height: 32px;
+  min-width: 32px;
+}
+dialog header > button svg {
+  width: 18px;
+  height: 18px;
+}
+dialog::backdrop {
+  background: #101c1c60;
+  backdrop-filter: blur(3px);
+}
+dialog {
+  border-radius: 20px;
+  box-shadow:
+    0 22px 80px #0b141532,
+    0 4px 16px #0b141518;
+}
+#preferences {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 54px;
+}
+#preferences section {
+  position: relative;
+  min-width: 0;
+}
+#preferences section + section::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -27px;
+  width: 1px;
+  background: var(--rule);
+}
+#preferences h3 {
+  font: 650 11px/1.3 var(--sans);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  margin: 0 0 18px;
+}
+#preferences label {
+  margin: 18px 0;
+  font-size: 13.5px;
+}
+#preferences .typeRow {
+  font-size: 13.5px;
+  gap: 5px;
+}
+#preferences .switch {
+  gap: 1px;
+}
+#preferences .switch button {
+  padding-inline: 10px;
+  font-size: 12.5px;
+}
+#preferences #face {
+  padding: 7px 12px;
+  font-size: 17px;
+  color: var(--ink);
+}
+#preferences output {
+  color: var(--active);
+  font-variant-numeric: tabular-nums;
+}
+#preferences input[type="range"] {
+  display: block;
+  background: none;
+  appearance: none;
+  height: 18px;
+  cursor: pointer;
+  border-radius: 12px;
+  margin-top: 5px !important;
+}
+#preferences input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--active) var(--fill), var(--rule) var(--fill));
+  height: 4px;
+  border-radius: 4px;
+}
+#preferences input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-top: -5.5px;
+  border-radius: 50%;
+  background: var(--active);
+  box-shadow: 0 0 0 2px var(--page);
+}
+#preferences input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--rule);
+}
+#preferences input[type="range"]::-moz-range-progress {
+  background: var(--active);
+}
+#preferences input[type="range"]::-moz-range-thumb {
+  border: 0;
+  background: var(--active);
+}
+#preferences #themes {
+  margin: 0 0 17px;
+  gap: 7px;
+}
+#preferences #themes button {
+  font-size: 11.5px;
+  gap: 7px;
+  padding: 6px 1px 7px;
+  line-height: 1.2;
+  white-space: nowrap;
+  min-width: 0;
+  border-radius: 10px;
+}
+#preferences #themes button::before {
+  width: 88%;
+  border-radius: 6px;
+  font: 22px/43px var(--serif);
+}
+#preferences #themes button[aria-pressed="true"] {
+  color: var(--active);
+  font-weight: 600;
+}
+#preferences #swatches label {
+  font-size: 12px;
+  margin: 0;
+  gap: 7px;
+}
+#swatches input {
+  width: 38px;
+  height: 26px;
+}
+#preferences .resetRow {
+  margin: 10px 0 0;
+  border-bottom: 1px solid var(--rule);
+  border-top: none;
+  padding: 0 0 13px;
+  font-size: 13px;
+}
+#preferences #resetTheme {
+  padding-inline: 5px;
+}
+#preferences #browser {
+  max-width: 55%;
+  font-size: 13px;
+  color: var(--ink);
+  padding: 7px;
+}
+#keyHelp {
+  justify-content: flex-start;
+  gap: 9px;
+  color: var(--ink);
+  font-size: 13.5px;
+}
+#keyHelp svg {
+  width: 18px;
+  height: 18px;
+}
+#keyHelp kbd {
+  margin-left: auto;
+}
+@container reader (max-width:840px) {
+  #tools #runningTitle {
+    display: none;
+  }
+  #tools .switch button {
+    padding-inline: 10px;
+  }
+  #tools #returnLink span {
+    display: none;
+  }
+  #runningBook {
+    max-width: 36cqw;
+  }
+}
+@container reader (max-width:620px) {
+  #tools,
+  footer {
+    padding-inline: 10px;
+    gap: 4px;
+  }
+  #tools .actions:last-child,
+  #tools .actions {
+    gap: 1px;
+  }
+  #tools .switch button {
+    padding-inline: 10px;
+  }
+  #runningBook {
+    max-width: 34cqw;
+    font-size: 14px;
+  }
+  #tools #findSteps button {
+    min-width: 24px;
+    padding: 4px;
+  }
+  #chapterTitle {
+    display: none;
+  }
+  #paper .article-head {
+    margin-bottom: 1.5em;
+  }
+  #paper .byline {
+    font-size: 13px;
+  }
+  #tools .actions button {
+    min-width: 34px;
+    padding: 5px;
+  }
+  #timeLeft {
+    font-size: 11px;
+    max-width: 24cqw;
+    white-space: normal;
+    display: block;
+  }
+}
+@container reader (max-width:414px) {
+  #tools .actions > button {
+    min-width: 29px;
+    padding: 4px;
+  }
+  #tools .actions:last-child {
+    gap: 0;
+  }
+  #tools #typeButton {
+    font-size: 17px;
+  }
+  #tools #findSteps {
+    gap: 0;
+  }
+  #tools #findSteps button {
+    min-width: 22px;
+    padding: 3px;
+  }
+  #runningBook {
+    max-width: 30cqw;
+    font-size: 13px;
+  }
+  #tools #matchNumber {
+    font-size: 11px;
+    max-width: 21cqw;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  #tools #view button {
+    padding-inline: 8px;
+  }
+  #where {
+    min-width: 60px;
+  }
+  #readingActions {
+    gap: 0;
+  }
+}
+@media (max-width: 775px) {
+  #settings {
+    width: min(94vw, 430px);
+    padding: 21px;
+  }
+  #preferences {
+    display: block;
+  }
+  #preferences section + section {
+    margin-top: 24px;
+    border-top: 1px solid var(--rule);
+    padding-top: 21px;
+  }
+  #preferences section + section::before {
+    display: none;
+  }
+  #preferences #themes button {
+    font-size: 11px;
+  }
+  #preferences .switch button {
+    padding-inline: 7px;
+  }
+}

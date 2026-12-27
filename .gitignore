@@ -7,11 +7,17 @@
 /nou.exe
 /nou
 *.nou.review.json
+*.nou.notes.*
+*.nou.previous
+*.nou.review.json.previous
 *.profile.json
 *.nou
 !format/examples/*.nou
 *.pdf
 *.epub
+*.fb2
+*.fb2.zip
+*.fbz
 *.mobi
 *.azw3
 .env

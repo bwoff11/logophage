@@ -14,7 +14,34 @@ use std::{
 };
 pub const CHUNK: usize = 49152;
 const HEADER_LIMIT: usize = 256 * 1024;
+const RECORD_LIMIT: usize = 8 * 1024 * 1024;
 const DATA_LIMIT: usize = 66000;
+
+fn record(f: &mut impl BufRead, line: &mut String, first: bool) -> Result<usize> {
+    line.clear();
+    let limit = if first { HEADER_LIMIT } else { RECORD_LIMIT };
+    let count = f.take(limit as u64 + 1).read_line(line)?;
+    ensure!(
+        !first || count <= HEADER_LIMIT,
+        "edition header exceeds 256 KiB"
+    );
+    ensure!(count <= RECORD_LIMIT, "record exceeds 8 MiB");
+    Ok(count)
+}
+
+/// Index chunk boundaries without allocating or decoding the Base64 appendix.
+fn skip_chunks(f: &mut impl BufRead, meta: &Value) -> Result<usize> {
+    let count = meta["bytes"].as_u64().unwrap().div_ceil(CHUNK as u64) as usize;
+    for _ in 0..count {
+        let length = f.take(DATA_LIMIT as u64 + 1).skip_until(b'\n')?;
+        ensure!(
+            (1..=DATA_LIMIT).contains(&length),
+            "bad or missing image chunk"
+        );
+    }
+    Ok(count)
+}
+
 pub struct Asset {
     pub meta: Value,
     offset: u64,
@@ -29,8 +56,7 @@ impl Book {
     /// A shelf needs only the first line from each file.
     pub fn header(path: &Path) -> Result<Value> {
         let mut line = String::new();
-        BufReader::new(File::open(path)?.take((HEADER_LIMIT + 1) as u64)).read_line(&mut line)?;
-        ensure!(line.len() <= HEADER_LIMIT, "edition header exceeds 256 KiB");
+        record(&mut BufReader::new(File::open(path)?), &mut line, true)?;
         let row = json::parse(&line)?;
         validation::header(&row)?;
         Ok(row)
@@ -45,9 +71,10 @@ impl Book {
         }
         let mut f = BufReader::with_capacity(65536, File::open(path)?);
         let mut line = String::new();
+        record(&mut f, &mut line, true)?;
+        validation::header(&json::parse(&line)?)?;
         loop {
-            line.clear();
-            ensure!(f.read_line(&mut line)? > 0, "cover not found");
+            ensure!(record(&mut f, &mut line, false)? > 0, "cover not found");
             if serde_json::from_str::<Kind>(&line)?.r#type != "asset" {
                 continue;
             }
@@ -56,12 +83,7 @@ impl Book {
             if meta["id"] == key {
                 return decode(&mut f, &meta);
             }
-            for _ in 0..meta["bytes"].as_u64().unwrap().div_ceil(CHUNK as u64) {
-                ensure!(
-                    (1..=DATA_LIMIT).contains(&f.skip_until(b'\n')?),
-                    "invalid image chunk"
-                );
-            }
+            skip_chunks(&mut f, &meta)?;
         }
     }
     pub fn open(path: &Path) -> Result<Self> {
@@ -77,17 +99,17 @@ impl Book {
         let mut line = String::new();
         let mut number = 0;
         let mut state = validation::State::default();
+        let mut decoder = json::Decoder::new();
         loop {
-            line.clear();
-            if f.read_line(&mut line)? == 0 {
+            number += 1;
+            if record(&mut f, &mut line, number == 1).with_context(|| format!("line {number}"))?
+                == 0
+            {
                 break;
             }
-            number += 1;
-            ensure!(
-                number != 1 || line.len() <= HEADER_LIMIT,
-                "edition header exceeds 256 KiB"
-            );
-            let row = json::parse(&line).with_context(|| format!("line {number}"))?;
+            let row = decoder
+                .parse(&line)
+                .with_context(|| format!("line {number}"))?;
             if !full && row["type"] == "asset" {
                 break;
             }
@@ -96,16 +118,8 @@ impl Book {
                 .with_context(|| format!("line {number}"))?;
             if state.media {
                 let offset = f.stream_position()?;
-                let size = row["bytes"].as_u64().unwrap();
-                for _ in 0..size.div_ceil(CHUNK as u64) {
-                    let bytes = f.skip_until(b'\n')?;
-                    ensure!(
-                        (1..=DATA_LIMIT).contains(&bytes),
-                        "bad or missing image chunk at line {}",
-                        number + 1
-                    );
-                    number += 1;
-                }
+                number += skip_chunks(&mut f, &row)
+                    .with_context(|| format!("image after line {number}"))?;
                 assets.insert(
                     row["id"].as_str().unwrap().to_owned(),
                     Asset { meta: row, offset },
@@ -156,6 +170,7 @@ fn decode(f: &mut impl BufRead, meta: &Value) -> Result<(Vec<u8>, &'static str)>
             chunk.len() == CHUNK.min(bytes - data.len()),
             "invalid image size"
         );
+        data.try_reserve(chunk.len())?;
         data.extend_from_slice(&chunk);
     }
     Ok((data, mime))

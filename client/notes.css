@@ -1,0 +1,216 @@
+[data-color="gold"] {
+  --highlighter: #ecb63a;
+}
+[data-color="mint"] {
+  --highlighter: #46c39e;
+}
+[data-color="iris"] {
+  --highlighter: #ab92fc;
+}
+.highlight {
+  color: inherit;
+  background: color-mix(in srgb, var(--highlighter) 38%, transparent);
+  border-radius: 0.13em;
+  cursor: pointer;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.highlight:hover {
+  background: color-mix(in srgb, var(--highlighter) 50%, transparent);
+}
+
+#selection {
+  max-width: calc(100vw - 12px);
+  justify-content: center;
+  flex-wrap: wrap;
+}
+#selection button {
+  font-size: 13px;
+  flex: none;
+}
+#noteTools {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 11px;
+  padding: 0 2px;
+}
+#noteTools button {
+  font-size: 12px;
+  width: auto;
+  padding: 5px 8px;
+  min-height: 31px;
+  align-items: center;
+  gap: 6px;
+  color: var(--nav-ink, var(--rail-ink));
+}
+#noteTools svg,
+.editNote svg {
+  width: 15px;
+  height: 15px;
+}
+.noteRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  position: relative;
+  margin: 0 4px 16px 10px;
+}
+.noteRow::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  background: var(--highlighter);
+  border-radius: 1px;
+}
+.noteJump {
+  min-width: 0;
+  padding: 5px 9px 5px 12px;
+  display: grid;
+  justify-content: stretch;
+  gap: 6px;
+  align-items: start;
+}
+.noteJump small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.noteExcerpt {
+  color: var(--rail-ink);
+  font: 16px/1.42 var(--serif);
+}
+.noteBody {
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.noteExcerpt,
+.noteBody {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.editNote {
+  width: 30px;
+  flex: none;
+  color: var(--hint);
+  min-width: 30px;
+  min-height: 30px;
+  padding: 6px;
+  justify-content: center;
+}
+#noteQuote {
+  margin: 0 0 18px;
+  border-left: 2px solid var(--active);
+  padding: 0 14px;
+  font: 18px/1.5 var(--body-face);
+  max-height: 21dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#noteDialog label {
+  margin: 0 0 7px;
+  color: var(--muted);
+  font-size: 13px;
+}
+#noteText {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  padding: 11px 14px;
+  background: var(--soft);
+  line-height: 1.5;
+}
+#noteColors {
+  display: flex;
+  gap: 12px;
+  margin: 16px 0 22px;
+  padding-left: 3px;
+}
+#noteColors button[data-color] {
+  border-radius: 50%;
+  min-width: 26px;
+  min-height: 26px;
+  height: 26px;
+  width: 26px;
+  padding: 0;
+  background: var(--highlighter);
+  color: #1b2620;
+}
+#noteColors button[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--page),
+    0 0 0 3px var(--ink);
+}
+#noteColors svg {
+  width: 16px;
+}
+#noteError {
+  font-size: 13px;
+  color: var(--accent);
+}
+.noteActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+}
+#removeNote {
+  color: var(--accent);
+}
+#saveNote {
+  margin-left: auto;
+  min-width: 85px;
+}
+@media (max-width: 460px) {
+  #selection {
+    max-width: min(284px, calc(100vw - 12px));
+  }
+  #selection button {
+    padding: 5px 6px;
+  }
+  #noteTools button {
+    padding: 6px;
+  }
+}
+
+#noteFilter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 10px 10px;
+}
+#noteSearch {
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  font-size: 13px;
+  padding: 9px;
+  border-radius: 8px;
+  flex: 1;
+}
+#noteSearch::placeholder {
+  color: var(--hint);
+}
+#noteFilter button[data-color] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  border-radius: 50%;
+  border: 3px solid var(--rail);
+  padding: 0;
+  flex: none;
+  background: var(--highlighter);
+}
+#noteFilter button[aria-pressed="true"] {
+  box-shadow: 0 0 0 1.5px var(--highlighter);
+}

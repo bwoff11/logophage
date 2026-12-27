@@ -206,3 +206,59 @@ fn asset_checks_reject_missing_or_invalid_payloads_while_read_skips_the_appendix
         "text after image appendix",
     );
 }
+
+#[test]
+fn bounded_input_applies_to_shelf_preview_text_and_full_import() {
+    let header = format!("{}{}", " ".repeat(256 * 1024), PLATE);
+    let file = fixture(&header);
+    assert!(Book::header(file.path()).is_err());
+    assert!(Book::preview(file.path(), "plate").is_err());
+    assert!(Book::text(file.path()).is_err());
+    invalid(&header, "header exceeds");
+
+    let long = PLATE.replacen('\n', &format!("\n{}", " ".repeat(8 * 1024 * 1024)), 1);
+    let file = fixture(&long);
+    assert!(Book::header(file.path()).is_ok());
+    assert!(Book::preview(file.path(), "plate").is_err());
+    assert!(Book::text(file.path()).is_err());
+    invalid(&long, "record exceeds");
+
+    let giant = PLATE.replace(r#""bytes":5454"#, r#""bytes":18446744073709551615"#);
+    invalid(&giant, "exceeds 512 MiB");
+    assert!(Book::preview(fixture(&giant).path(), "plate").is_err());
+    let chunk = PLATE.replace(
+        r#""base64":""#,
+        &format!(r#""base64":"{}"#, "A".repeat(66000)),
+    );
+    invalid(&chunk, "image chunk");
+    assert!(Book::preview(fixture(&chunk).path(), "plate").is_err());
+}
+
+#[test]
+fn a_plate_without_a_transcript_is_readable_but_cannot_have_text_anchors() {
+    let silent = PLATE.replace(r#""text":"FALL","#, "");
+    let file = fixture(&silent);
+    let book = Book::open(file.path()).unwrap();
+    assert_eq!(book.counts["blocks"], 1);
+    assert!(book.records[2].get("text").is_none());
+    assert_eq!(book.image("plate").unwrap().0.len(), 5454);
+    assert_eq!(
+        book.image("plate").unwrap(),
+        Book::preview(file.path(), "plate").unwrap()
+    );
+    let mut out = vec![];
+    reading::run(&book, Request::Words("drop"), &mut out).unwrap();
+    assert!(out.is_empty());
+    let assumed = object!({"edition":"fall.en.1","block":"drop","quote":"FALL"});
+    assert!(reading::run(&book, Request::Resolve(&assumed), &mut out).is_err());
+    for (extra, error) in [
+        (r#""text":"""#, "invalid text"),
+        (r#""speaker":"A""#, "speaker requires text"),
+        (r#""marks":[{"role":"strong","quote":"FALL"}]"#, "not found"),
+    ] {
+        invalid(
+            &silent.replace(r#""alt":"#, &format!(r#"{extra},"alt":"#)),
+            error,
+        );
+    }
+}

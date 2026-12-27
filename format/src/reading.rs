@@ -1,9 +1,13 @@
 //! Compact JSON Lines for local readers. Only the text records of a book are used.
-use crate::{Book, anchors, validation};
+use crate::{Book, anchors, json, validation};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use serde_json::Value;
-use std::io::{BufWriter, Write};
+use std::{
+    collections::HashMap,
+    io::{BufRead, BufWriter, Read, Write},
+    ops::RangeInclusive,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub enum Request<'a> {
@@ -12,6 +16,11 @@ pub enum Request<'a> {
     Read {
         budget: usize,
         section: Option<&'a str>,
+    },
+    Around {
+        budget: usize,
+        block: &'a str,
+        radius: usize,
     },
     Get(&'a str),
     Words(&'a str),
@@ -31,18 +40,22 @@ pub fn run(book: &Book, request: Request<'_>, out: impl Write) -> Result<()> {
                 }
             }
         }
-        Request::Read { budget, section } => windows(book, budget, section, &mut out)?,
-        Request::Get(id) => context(book, id, None, &mut out)?,
-        Request::Resolve(citation) => {
-            validation::citation(citation)?;
-            ensure!(citation["edition"] == edition["id"], "wrong edition");
-            context(
-                book,
-                citation["block"].as_str().context("missing block")?,
-                Some(citation),
-                &mut out,
-            )?;
+        Request::Read { budget, section } => {
+            windows(book, budget, section, 0..=usize::MAX, &mut out)?
         }
+        Request::Around {
+            budget,
+            block,
+            radius,
+        } => {
+            let at = blocks()
+                .position(|b| b["id"] == block)
+                .with_context(|| format!("unknown block {block:?}"))?;
+            let range = at.saturating_sub(radius)..=at.saturating_add(radius);
+            windows(book, budget, None, range, &mut out)?;
+        }
+        Request::Get(id) => Resolver::new(book).context(id, None, &mut out)?,
+        Request::Resolve(citation) => Resolver::new(book).resolve(citation, &mut out)?,
         Request::Words(id) => {
             let block = blocks()
                 .find(|b| b["id"] == id)
@@ -129,37 +142,105 @@ impl<'a> Passages<'a> {
     }
 }
 
-fn context(book: &Book, id: &str, citation: Option<&Value>, out: &mut impl Write) -> Result<()> {
-    #[derive(Serialize)]
-    struct Passage<'a> {
-        edition: &'a Value,
-        path: &'a [&'a Value],
-        block: &'a Value,
-        notes: &'a [Value],
-        #[serde(skip_serializing_if = "Option::is_none")]
-        citation: Option<&'a Value>,
+/// Index the validated edition once. A citation export may revisit arbitrary
+/// blocks and sections in any order. Paths are reconstructed only on demand.
+struct Resolver<'a> {
+    edition: &'a Value,
+    by_id: HashMap<&'a str, &'a [Value]>,
+}
+
+impl<'a> Resolver<'a> {
+    fn new(book: &'a Book) -> Self {
+        let mut by_id = HashMap::new();
+        for (index, row) in book.records.iter().enumerate().skip(1) {
+            if row["type"] != "note" {
+                by_id.insert(row["id"].as_str().unwrap(), &book.records[index..]);
+            }
+        }
+        Self {
+            edition: &book.records[0],
+            by_id,
+        }
     }
 
-    let mut passages = Passages::new(book);
-    while let Some((block, notes)) = passages.next() {
-        if block["id"] != id {
-            continue;
+    fn resolve(&self, citation: &Value, out: &mut impl Write) -> Result<()> {
+        validation::citation(citation)?;
+        ensure!(citation["edition"] == self.edition["id"], "wrong edition");
+        self.context(citation["block"].as_str().unwrap(), Some(citation), out)
+    }
+
+    fn context(&self, id: &str, citation: Option<&Value>, out: &mut impl Write) -> Result<()> {
+        #[derive(Serialize)]
+        struct Passage<'a> {
+            edition: &'a Value,
+            path: Vec<&'a Value>,
+            block: &'a Value,
+            notes: &'a [Value],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            citation: Option<&'a Value>,
         }
+
+        let rows = self
+            .by_id
+            .get(id)
+            .filter(|rows| rows[0]["type"] == "block")
+            .with_context(|| format!("unknown block {id:?}"))?;
+        let block = &rows[0];
         if let Some(citation) = citation {
             anchors::locate(block["text"].as_str().unwrap_or_default(), citation)?;
         }
-        return line(
+        let mut path = Vec::new();
+        let mut current = block;
+        while let Some(parent) = self.by_id.get(current["parent"].as_str().unwrap()) {
+            current = &parent[0];
+            path.push(current);
+        }
+        path.reverse();
+        let count = rows[1..]
+            .iter()
+            .take_while(|row| row["type"] == "note")
+            .count();
+        let notes = &rows[1..1 + count];
+        line(
             out,
             &Passage {
-                edition: &book.records[0],
-                path: &passages.path,
+                edition: self.edition,
+                path,
                 block,
                 notes,
                 citation,
             },
-        );
+        )
     }
-    bail!("unknown block {id:?}")
+}
+
+/// Read one citation at a time and flush each verified response so interactive
+/// callers do not have to close standard input before they can read a result.
+pub fn resolve_lines(book: &Book, mut input: impl BufRead, out: impl Write) -> Result<()> {
+    ensure!(!book.records.is_empty(), "missing edition");
+    let resolver = Resolver::new(book);
+    let mut out = BufWriter::new(out);
+    let mut text = String::new();
+    for number in 1usize.. {
+        text.clear();
+        let bytes = (&mut input)
+            .take(json::CITATION_LIMIT as u64 + 1)
+            .read_line(&mut text)
+            .with_context(|| format!("citation line {number}"))?;
+        if bytes == 0 {
+            break;
+        }
+        ensure!(
+            bytes <= json::CITATION_LIMIT,
+            "citation line {number} is too long"
+        );
+        let citation = json::parse(&text).with_context(|| format!("citation line {number}"))?;
+        resolver
+            .resolve(&citation, &mut out)
+            .with_context(|| format!("citation line {number}"))?;
+        out.flush()?;
+    }
+    Ok(())
 }
 
 fn slim(row: &Value) -> Value {
@@ -261,7 +342,13 @@ impl Window<'_> {
     }
 }
 
-fn windows(book: &Book, budget: usize, section: Option<&str>, out: &mut impl Write) -> Result<()> {
+fn windows(
+    book: &Book,
+    budget: usize,
+    section: Option<&str>,
+    range: RangeInclusive<usize>,
+    out: &mut impl Write,
+) -> Result<()> {
     let edition = &book.records[0];
     let mut frame = Window {
         edition: &edition["id"],
@@ -273,8 +360,13 @@ fn windows(book: &Book, budget: usize, section: Option<&str>, out: &mut impl Wri
     };
     let mut passages = Passages::new(book);
     let (mut capacity, mut free) = (0, 0);
-    while let Some((block, notes)) = passages.next() {
-        if section.is_some_and(|id| !passages.path.iter().any(|s| s["id"] == id)) {
+    for index in 0..=*range.end() {
+        let Some((block, notes)) = passages.next() else {
+            break;
+        };
+        if index < *range.start()
+            || section.is_some_and(|id| !passages.path.iter().any(|s| s["id"] == id))
+        {
             continue;
         }
         if frame.path.last().is_none_or(|s| s["id"] != block["parent"]) {

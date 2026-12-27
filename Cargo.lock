@@ -1455,9 +1455,11 @@ dependencies = [
  "nou",
  "serde",
  "serde_json",
+ "sha2",
  "tao",
  "tempfile",
  "tiny_http",
+ "unicode-segmentation",
  "url",
  "wry",
 ]

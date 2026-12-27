@@ -2,8 +2,8 @@
 set -eu
 cd "$(dirname "$0")"
 case "$(uname -s)" in
-  Linux*) app=logophage ;;
-  MINGW*|MSYS*|CYGWIN*) app=logophage.exe ;;
+  Linux*) suffix= ;;
+  MINGW*|MSYS*|CYGWIN*) suffix=.exe ;;
   *) echo "Logophage supports Windows and Linux." >&2; exit 1 ;;
 esac
 rebuild=false
@@ -11,11 +11,12 @@ if [ "${1-}" = "--rebuild" ]; then
   rebuild=true
   shift
 fi
-if [ "$rebuild" = true ] || [ ! -x "bin/$app" ]; then
-  if [ "$rebuild" = true ] || [ ! -x "target/release/$app" ]; then
-    cargo build --release --locked -p logophage
+if [ "$rebuild" = true ] || [ ! -x "bin/logophage$suffix" ] || [ ! -x "bin/nou$suffix" ]; then
+  if [ "$rebuild" = true ] || [ ! -x "target/release/logophage$suffix" ] || [ ! -x "target/release/nou$suffix" ]; then
+    cargo build --release --locked --workspace
   fi
   mkdir -p bin
-  install -m 755 "target/release/$app" "bin/$app"
+  install -m 755 "target/release/nou$suffix" "bin/nou$suffix"
+  install -m 755 "target/release/logophage$suffix" "bin/logophage$suffix"
 fi
-exec "bin/$app" "$@"
+exec "bin/logophage$suffix" "$@"

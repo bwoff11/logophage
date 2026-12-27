@@ -1,0 +1,100 @@
+#readingActions {
+  position: relative;
+}
+#listen {
+  position: relative;
+}
+#listen.listening,
+#listen[aria-expanded="true"] {
+  background: var(--soft);
+  color: var(--active);
+}
+#listen.listening::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  background: currentColor;
+  border-radius: 50%;
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+}
+#listenPanel {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 16px);
+  right: 0;
+  width: min(284px, calc(100vw - 36px));
+  max-height: calc(100dvh - 80px);
+  overflow: auto;
+  display: grid;
+  gap: 14px;
+  padding: 16px 18px;
+  color: var(--ink);
+  background: var(--page);
+  border-radius: 16px;
+  border: 1px solid var(--rule);
+  box-shadow: 0 12px 48px #0e151424;
+}
+#listenPanel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -4px -6px -5px 0;
+}
+#listenPanel h2 {
+  margin: 0;
+  font: 23px var(--serif);
+  letter-spacing: -0.025em;
+}
+#listenPanel label,
+#listenStatus {
+  min-width: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+#listenPanel output {
+  color: var(--ink);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+#listenPanel select,
+#listenRate {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  float: none;
+  color: var(--ink);
+}
+#listenPanel select {
+  min-height: 35px;
+  text-overflow: ellipsis;
+}
+#listenPanel .actions {
+  gap: 8px;
+}
+#listenToggle {
+  flex: 1;
+}
+#listenStop {
+  border: 1px solid var(--rule);
+  padding-inline: 13px;
+}
+#listenStatus {
+  font-size: 12px;
+  text-align: center;
+  margin-top: -4px;
+  overflow-wrap: anywhere;
+}
+#paper .spoken {
+  background: color-mix(in srgb, var(--active) 11%, transparent);
+  border-radius: 0.15em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+@container reader (max-width:360px) {
+  #readingActions > button {
+    padding-inline: 4px;
+    min-width: 30px;
+  }
+}

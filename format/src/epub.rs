@@ -1,7 +1,7 @@
 //! Local HTML and EPUB ingestion. Never extract an archive, execute a document,
 //! or use URLs as filesystem paths. Resolve notes before emitting reading order.
 
-use crate::convert::BookBuilder;
+use crate::convert::{BookBuilder, TEXT_BUDGET, decode_text};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use nou::anchors::selector;
@@ -22,14 +22,15 @@ use zip::ZipArchive;
 const MIB: u64 = 1024 * 1024;
 const PAGE_LIMIT: u64 = 32 * MIB;
 const IMAGE_LIMIT: u64 = 64 * MIB;
-const TEXT_BUDGET: u64 = 128 * MIB;
 const ASSET_BUDGET: u64 = 512 * MIB;
+const MAX_DEPTH: usize = 96;
 
 /// Return a decoded, slash-separated path relative to the package root.
 /// Resolve dot segments *after* decoding each component. A URL fragment is
 /// dealt with separately so an escaped '#' in a filename is never ambiguous.
 fn resolve(base: &str, href: &str) -> Result<String> {
     let href = href.trim().split(['?', '#']).next().unwrap_or_default();
+    ensure!(href.len() <= 4096, "resource name too long");
     ensure!(!href.starts_with('/'), "absolute reference");
     if href.is_empty() {
         ensure!(!base.is_empty(), "empty path");
@@ -58,12 +59,14 @@ fn resolve(base: &str, href: &str) -> Result<String> {
 enum Source {
     Package(ZipArchive<File>),
     Folder(PathBuf),
+    Embedded(HashMap<String, Vec<u8>>),
 }
 
 struct Resources {
     source: Source,
     text_left: u64,
     assets_left: u64,
+    tags_left: usize,
     images: HashMap<String, String>,
 }
 
@@ -73,12 +76,18 @@ impl Resources {
             source,
             text_left: TEXT_BUDGET,
             assets_left: ASSET_BUDGET,
+            tags_left: 1_000_000,
             images: HashMap::new(),
         }
     }
 
     fn read(&mut self, path: &str, limit: u64) -> Result<Vec<u8>> {
         let mut reader: Box<dyn Read + '_> = match &mut self.source {
+            Source::Embedded(images) => {
+                let bytes = images.remove(path).context("missing embedded image")?;
+                ensure!(bytes.len() as u64 <= limit, "image exceeds import budget");
+                return Ok(bytes);
+            }
             Source::Package(zip) => {
                 let entry = zip
                     .by_name(path)
@@ -130,24 +139,14 @@ impl Resources {
     fn text(&mut self, path: &str) -> Result<String> {
         let bytes = self.read(path, PAGE_LIMIT.min(self.text_left))?;
         self.text_left -= bytes.len() as u64;
-        let decode = if bytes.starts_with(&[0xff, 0xfe]) {
-            u16::from_le_bytes
-        } else if bytes.starts_with(&[0xfe, 0xff]) {
-            u16::from_be_bytes
-        } else {
-            let text = String::from_utf8(bytes).context("expected UTF-8 or UTF-16 with BOM")?;
-            ensure!(
-                !text.contains('\0'),
-                "binary or unrecognized character encoding"
-            );
-            return Ok(text);
-        };
-        ensure!(bytes.len() % 2 == 0, "truncated UTF-16");
-        let units: Vec<_> = bytes[2..]
-            .chunks_exact(2)
-            .map(|b| decode([b[0], b[1]]))
-            .collect();
-        Ok(String::from_utf16(&units)?)
+        let text = decode_text(bytes)?;
+        // A short string full of empty tags can allocate a much larger DOM.
+        // Check an upper bound on tag count before handing it to either parser.
+        self.tags_left = self
+            .tags_left
+            .checked_sub(text.matches('<').count())
+            .context("too many markup elements in source")?;
+        Ok(text)
     }
 
     fn image(&mut self, book: &mut BookBuilder, base: &str, src: &str) -> Result<String> {
@@ -186,7 +185,7 @@ impl Resources {
     }
 }
 
-fn language(value: &str) -> Option<String> {
+pub(crate) fn language(value: &str) -> Option<String> {
     let tag = value.trim().replace('_', "-");
     let mut parts = tag.split('-');
     let first = parts.next()?;
@@ -197,7 +196,7 @@ fn language(value: &str) -> Option<String> {
     .then_some(tag)
 }
 
-fn credit(book: &mut BookBuilder, name: &str, raw_role: &str) {
+pub(crate) fn credit(book: &mut BookBuilder, name: &str, raw_role: &str) {
     let name = name.trim();
     if name.is_empty() {
         return;
@@ -349,8 +348,10 @@ fn navigation(files: &mut Resources, opf: &str, href: &str, ncx: bool) -> Result
                 let depth = point
                     .ancestors()
                     .skip(1)
+                    .take(MAX_DEPTH + 1)
                     .filter(|&n| named(n, "navPoint"))
                     .count();
+                ensure!(depth < MAX_DEPTH, "NCX navigation nested too deeply");
                 add(depth, href, label.into());
             }
         }
@@ -372,9 +373,11 @@ fn navigation(files: &mut Resources, opf: &str, href: &str, ncx: bool) -> Result
                 .ancestors()
                 .filter_map(ElementRef::wrap)
                 .take_while(|&el| el != nav)
+                .take(MAX_DEPTH + 1)
                 .filter(|el| el.value().name() == "li")
                 .count()
                 .saturating_sub(1);
+            ensure!(depth < MAX_DEPTH, "EPUB navigation nested too deeply");
             add(depth, href, anchor.text().collect());
         }
     }
@@ -502,6 +505,10 @@ fn package(book: &mut BookBuilder, files: &mut Resources) -> Result<Package> {
         }
     }
     for entry in spine.children().filter(|&n| named(n, "itemref")) {
+        ensure!(
+            result.spine.len() < 16_384,
+            "too many linear EPUB documents"
+        );
         let mut id = entry.attribute("idref").context("missing spine idref")?;
         if entry.attribute("linear") == Some("no") {
             book.warn(
@@ -514,6 +521,7 @@ fn package(book: &mut BookBuilder, files: &mut Resources) -> Result<Package> {
         }
         let mut visited = HashSet::new();
         loop {
+            ensure!(visited.len() < MAX_DEPTH, "EPUB fallback chain too deep");
             ensure!(visited.insert(id), "cyclic EPUB fallback for {id}");
             let item = items
                 .get(id)
@@ -617,6 +625,18 @@ fn html_space(ch: char) -> bool {
 }
 
 impl Inline {
+    /// Generated list labels and table separators must move the source spans
+    /// by the same UTF-8 byte count as their text.
+    fn append(&mut self, mut other: Inline) {
+        let offset = self.text.len();
+        for span in &mut other.spans {
+            span.range.start += offset;
+            span.range.end += offset;
+        }
+        self.text.push_str(&other.text);
+        self.spans.append(&mut other.spans);
+    }
+
     fn add(&mut self, text: &str, style: Style) {
         if style.literal {
             self.text.push_str(text);
@@ -686,6 +706,7 @@ struct Illustration {
     src: Option<String>,
     alt: Option<String>,
     cover: bool,
+    full: bool,
 }
 
 struct Block {
@@ -699,11 +720,24 @@ struct Block {
     literal: bool,
 }
 
+impl Block {
+    fn links(&self) -> impl Iterator<Item = &Target> {
+        self.inline
+            .spans
+            .iter()
+            .filter_map(|span| match &span.annotation {
+                Annotation::Link(target, false) => Some(target),
+                _ => None,
+            })
+    }
+}
+
 struct Definition {
     id: String,
     range: Range<usize>,
     semantic: bool,
     role: &'static str,
+    linked: bool,
 }
 
 struct Note {
@@ -724,6 +758,7 @@ struct Page {
     anchors: HashMap<String, usize>,
     ambiguous: HashSet<String>,
     table_rows: Vec<Range<usize>>,
+    linked_tables: Vec<Range<usize>>,
     warnings: BTreeSet<String>,
 }
 
@@ -865,18 +900,103 @@ fn is_boundary(tag: &str) -> bool {
     )
 }
 
-fn inline_role(el: ElementRef<'_>) -> Option<&'static str> {
-    match el.value().name() {
-        "em" | "i" | "cite" => Some("emphasis"),
-        "strong" | "b" => Some("strong"),
-        "code" | "samp" | "kbd" => Some("code"),
-        "sup" => Some("superscript"),
-        "sub" => Some("subscript"),
-        "span" if has(el, "italic") || css(el, "font-style", &["italic", "oblique"]) => {
-            Some("emphasis")
+fn inline_roles(el: ElementRef<'_>) -> impl Iterator<Item = &'static str> {
+    let tag = el.value().name();
+    [
+        (matches!(tag, "em" | "i" | "cite")
+            || has(el, "italic")
+            || css(el, "font-style", &["italic", "oblique"]))
+        .then_some("emphasis"),
+        (matches!(tag, "strong" | "b")
+            || has(el, "bold")
+            || css(
+                el,
+                "font-weight",
+                &["bold", "bolder", "600", "700", "800", "900"],
+            ))
+        .then_some("strong"),
+        matches!(tag, "code" | "samp" | "kbd").then_some("code"),
+        (tag == "sup" || css(el, "vertical-align", &["super"])).then_some("superscript"),
+        (tag == "sub" || css(el, "vertical-align", &["sub"])).then_some("subscript"),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+fn contents(s: &Section) -> bool {
+    s.role == "contents"
+        || s.title.as_ref().is_some_and(|title| {
+            matches!(
+                label(title).trim_end_matches(['.', ':']),
+                "contents" | "table of contents"
+            )
+        })
+}
+
+struct List {
+    ordered: bool,
+    next: i64,
+    step: i64,
+    indent: String,
+}
+
+impl List {
+    fn new(el: ElementRef<'_>) -> Self {
+        let ordered = el.value().name() == "ol";
+        let reversed = ordered && el.attr("reversed").is_some();
+        let next = el
+            .attr("start")
+            .and_then(|n| n.trim().parse().ok())
+            .unwrap_or_else(|| {
+                if reversed {
+                    el.child_elements()
+                        .filter(|child| child.value().name() == "li")
+                        .count() as i64
+                } else {
+                    1
+                }
+            });
+        let level = el
+            .ancestors()
+            .filter_map(ElementRef::wrap)
+            .filter(|parent| matches!(parent.value().name(), "ol" | "ul"))
+            .count();
+        Self {
+            ordered,
+            next,
+            step: if reversed { -1 } else { 1 },
+            indent: "  ".repeat(level),
         }
-        "span" if has(el, "bold") || css(el, "font-weight", &["bold", "700"]) => Some("strong"),
-        _ => None,
+    }
+
+    fn decorate(&mut self, item: ElementRef<'_>, first: Option<&mut Block>) {
+        let number = item
+            .attr("value")
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(self.next);
+        self.next = number.saturating_add(self.step);
+        let Some(block) = first.filter(|b| b.role == "item" && b.image.is_none()) else {
+            return;
+        };
+        let label = if self.ordered {
+            format!("{number}. ")
+        } else {
+            "• ".into()
+        };
+        let existing = block.inline.text.trim_start();
+        let literal = existing.starts_with(&label)
+            || (!self.ordered && existing.starts_with(['•', '◦', '▪', '‣']));
+        let mut prefix = Inline {
+            text: self.indent.clone(),
+            ..Default::default()
+        };
+        if !literal && !css(item, "list-style-type", &["none"]) {
+            prefix.text.push_str(&label);
+        }
+        if !prefix.text.is_empty() {
+            prefix.append(std::mem::take(&mut block.inline));
+            block.inline = prefix;
+        }
     }
 }
 
@@ -975,6 +1095,7 @@ impl Page {
                 src: None,
                 alt: None,
                 cover,
+                full: true,
             }),
         });
         page
@@ -1146,8 +1267,179 @@ impl Page {
         });
     }
 
+    fn in_contents(&self) -> bool {
+        let mut section = self.current;
+        while let Some(i) = section {
+            if contents(&self.sections[i]) {
+                return true;
+            }
+            section = self.sections[i].parent;
+        }
+        false
+    }
+
+    fn walk_children<'a>(
+        &mut self,
+        el: ElementRef<'a>,
+        style: Style<'a>,
+        depth: usize,
+    ) -> Result<()> {
+        let mut list = (matches!(el.value().name(), "ul" | "ol")
+            && !style.in_note
+            && !style.note_list
+            && !self.in_contents()
+            && !css(el, "list-style-type", &["none"])
+            && !css(el, "list-style", &["none"]))
+        .then(|| List::new(el));
+        if list.is_some()
+            && (el.attr("type").is_some()
+                || css(
+                    el,
+                    "list-style-type",
+                    &[
+                        "upper-roman",
+                        "lower-roman",
+                        "lower-alpha",
+                        "upper-alpha",
+                        "square",
+                        "circle",
+                    ],
+                ))
+        {
+            self.warn("List markers normalized to decimal numbers or bullets.");
+        }
+        for child in el.children() {
+            if let Some(text) = child.value().as_text() {
+                // Exporters sometimes encode a line boundary twice, as a br
+                // followed by a newline. Keep further blank lines and indents.
+                let after_br = std::mem::take(&mut self.pending.explicit_break);
+                let text = if style.literal && after_br && text.starts_with('\n') {
+                    self.warn("Combined adjacent <br> and newline in preformatted text. Check line spacing.");
+                    &text[1..]
+                } else {
+                    text
+                };
+                self.pending.add(text, style);
+            } else if let Some(child) = ElementRef::wrap(child) {
+                let first = self.blocks.len();
+                self.walk(child, style, depth + 1)?;
+                if let Some(counter) = list.as_mut().filter(|_| child.value().name() == "li") {
+                    counter.decorate(child, self.blocks.get_mut(first));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Only one-line, rectangular data tables can be represented faithfully as
+    // TSV. Keep captions separate. Let the normal walker handle complex cells,
+    // contents links and tables with destinations inside them.
+    fn table<'a>(&mut self, el: ElementRef<'a>, style: Style<'a>, depth: usize) -> Result<bool> {
+        if self.in_contents()
+            || has(el, "toc")
+            || has(el, "contents")
+            || style.literal
+            || style.verse
+        {
+            return Ok(false);
+        }
+        let mut rows = vec![];
+        let mut columns = None;
+        for node in el.descendent_elements().skip(1) {
+            let tag = node.value().name();
+            if element_id(node).is_some()
+                || attr_lang(node).is_some()
+                || node.attr("hidden").is_some()
+                || css(node, "display", &["none"])
+                || css(node, "visibility", &["hidden"])
+                || css(node, "white-space", &["pre", "pre-wrap", "break-spaces"])
+                || node.attr("xml:space") == Some("preserve")
+                || ["footnote", "endnote", "line", "verse"]
+                    .iter()
+                    .any(|t| has(node, t))
+            {
+                return Ok(false);
+            }
+            match tag {
+                "tr" => {
+                    let count = node.child_elements().count();
+                    if count < 2 || *columns.get_or_insert(count) != count {
+                        return Ok(false);
+                    }
+                    rows.push(node);
+                }
+                "td" | "th"
+                    if node.attr("rowspan").unwrap_or("1") == "1"
+                        && node.attr("colspan").unwrap_or("1") == "1" => {}
+                "caption" | "col" | "colgroup" | "thead" | "tbody" | "tfoot" | "span" | "em"
+                | "strong" | "b" | "i" | "cite" | "code" | "sub" | "sup" | "samp" | "kbd"
+                | "small" | "abbr" | "a" => (),
+                _ => return Ok(false),
+            }
+        }
+        if rows.is_empty()
+            || rows.iter().all(|row| {
+                row.descendent_elements()
+                    .any(|n| n.value().name() == "a" && n.attr("href").is_some())
+            })
+        {
+            // Contents tables can be identified by the EPUB navigation map
+            // only after parsing. Do not merge their individual link rows.
+            return Ok(false);
+        }
+        self.flush(style, None);
+        self.anchor(el);
+        let style = Style {
+            heading: None,
+            lang: attr_lang(el).or(style.lang),
+            ..style
+        };
+        for caption in el
+            .child_elements()
+            .filter(|node| node.value().name() == "caption")
+        {
+            self.walk(caption, style, depth + 1)?;
+        }
+        let mut table = Inline::default();
+        for (i, row) in rows.into_iter().enumerate() {
+            if i > 0 {
+                table.text.push('\n');
+            }
+            for (j, cell) in row.child_elements().enumerate() {
+                if j > 0 {
+                    table.text.push('\t');
+                }
+                let start = table.text.len();
+                self.walk_children(cell, style, depth + 3)?;
+                table.append(std::mem::take(&mut self.pending));
+                if start < table.text.len() {
+                    let header = (cell.value().name() == "th").then_some("strong");
+                    for role in header.into_iter().chain(inline_roles(cell)) {
+                        table.spans.push(Span {
+                            annotation: Annotation::Mark(role),
+                            range: start..table.text.len(),
+                        });
+                    }
+                }
+            }
+        }
+        self.pending = table;
+        self.flush(
+            Style {
+                role: "code",
+                literal: true,
+                ..style
+            },
+            None,
+        );
+        Ok(true)
+    }
+
     fn walk<'a>(&mut self, el: ElementRef<'a>, inherited: Style<'a>, depth: usize) -> Result<()> {
-        ensure!(depth < 96, "HTML nesting exceeds 96 elements");
+        ensure!(
+            depth < MAX_DEPTH,
+            "HTML nesting exceeds {MAX_DEPTH} elements"
+        );
         let tag = el.value().name();
         if el.value().attrs().any(|(name, _)| name.starts_with("on")) {
             self.warn("Discarded active or embedded content.");
@@ -1192,11 +1484,15 @@ impl Page {
                 }
                 self.flush(inherited, None);
                 self.anchor(el);
-                let src = el.attr("src").or_else(|| {
-                    el.value()
-                        .attrs()
-                        .find_map(|(k, v)| (k == "href").then_some(v))
-                });
+                let src = el
+                    .attr("src")
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| el.attr("data-src"))
+                    .or_else(|| {
+                        el.value()
+                            .attrs()
+                            .find_map(|(k, v)| (k == "href").then_some(v))
+                    });
                 let alt = ["alt", "aria-label", "title"]
                     .iter()
                     .filter_map(|attr| el.attr(attr))
@@ -1220,14 +1516,43 @@ impl Page {
                         src: Some(src.unwrap_or_default().into()),
                         alt,
                         cover: inherited.cover || has(el, "cover"),
+                        full: el.attr("width") == Some("100%") || css(el, "width", &["100%"]),
                     }),
                 );
                 return Ok(());
             }
             "svg" => self.warn("Only embedded raster images and text retained from SVG."),
-            "table" => self.warn("Table cells flattened in source order."),
-            "math" => self.warn("Math markup flattened to text."),
-            "ol" | "ul" if !inherited.note_list => self.warn("List markers and nesting omitted."),
+            "table" => {
+                if self.table(el, inherited, depth)? {
+                    self.warn("Data table retained as tab-separated rows. Check visual alignment.");
+                    return Ok(());
+                }
+                self.warn("Table cells kept as separate blocks in source order. Check merged cells and layout.");
+            }
+            "math" => {
+                // Never append both the visual formula and its alternate
+                // representation. Prefer author-supplied text when available.
+                let alternative = el
+                    .attr("alttext")
+                    .or_else(|| el.attr("aria-label"))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(text) = alternative {
+                    self.anchor(el);
+                    self.pending.add(text, inherited);
+                    self.warn("MathML represented by the supplied text alternative.");
+                    return Ok(());
+                }
+                self.warn("Math markup flattened to text. Verify notation against the source.");
+            }
+            "annotation" | "annotation-xml"
+                if el
+                    .parent()
+                    .and_then(ElementRef::wrap)
+                    .is_some_and(|node| node.value().name() == "semantics") =>
+            {
+                return Ok(());
+            }
             "hr" => self.warn("Horizontal rule omitted."),
             _ => (),
         }
@@ -1281,28 +1606,29 @@ impl Page {
 
         let start = self.pending.text.len();
         let had_space = self.pending.space;
-        for child in el.children() {
-            if let Some(text) = child.value().as_text() {
-                // Exporters commonly encode one preformatted line boundary
-                // twice, as <br/> followed immediately by a physical newline.
-                // Preserve additional blank lines and all column indentation.
-                let after_br = std::mem::take(&mut self.pending.explicit_break);
-                let text = if style.literal && after_br && text.starts_with('\n') {
-                    self.warn("Combined adjacent <br> and newline in preformatted text. Check line spacing.");
-                    &text[1..]
-                } else {
-                    text
-                };
-                self.pending.add(text, style);
-            } else if let Some(child) = ElementRef::wrap(child) {
-                self.walk(child, style, depth + 1)?;
-            }
-        }
+        self.walk_children(el, style, depth)?;
 
         if boundary {
+            if self.blocks.len() == starts_at && !self.pending.text.is_empty() {
+                for role in inline_roles(el) {
+                    self.pending.spans.push(Span {
+                        range: 0..self.pending.text.len(),
+                        annotation: Annotation::Mark(role),
+                    });
+                }
+            }
             self.flush(style, None);
             if tag == "tr" && self.blocks.len() == starts_at + 2 {
                 self.table_rows.push(starts_at..self.blocks.len());
+            }
+            if tag == "table"
+                && self.blocks[starts_at..]
+                    .iter()
+                    .flat_map(Block::links)
+                    .nth(1)
+                    .is_some()
+            {
+                self.linked_tables.push(starts_at..self.blocks.len());
             }
             // A typed note may keep its id on the first anchor instead of its
             // container. Untyped blocks qualify only for explicit noterefs.
@@ -1327,6 +1653,7 @@ impl Page {
                         range: starts_at..self.blocks.len(),
                         semantic: note,
                         role: if endnote { "endnote" } else { "footnote" },
+                        linked: false,
                     });
                 }
             }
@@ -1334,7 +1661,7 @@ impl Page {
                 self.current = previous;
             }
         } else {
-            let annotation = if tag == "a" && el.attr("href").is_some() {
+            let link = if tag == "a" && el.attr("href").is_some() {
                 let required = has(el, "noteref")
                     || has(el, "fnanchor")
                     || has(el, "footnote-ref")
@@ -1350,9 +1677,12 @@ impl Page {
                     None
                 }
             } else {
-                inline_role(el).map(Annotation::Mark)
+                None
             };
-            if let Some(annotation) = annotation {
+            for annotation in link
+                .into_iter()
+                .chain(inline_roles(el).map(Annotation::Mark))
+            {
                 let end = self.pending.text.len();
                 if self.blocks.len() != starts_at {
                     self.warn("Inline annotation crossed a block boundary and was omitted.");
@@ -1374,17 +1704,23 @@ impl Page {
     }
 }
 
-fn references(pages: &[Page]) -> HashMap<Target, bool> {
-    let mut refs = HashMap::new();
+#[derive(Default)]
+struct References {
+    explicit: bool,
+    count: usize,
+}
+
+fn references(pages: &[Page]) -> HashMap<Target, References> {
+    let mut refs: HashMap<Target, References> = HashMap::new();
     for block in pages.iter().flat_map(|page| &page.blocks) {
         if block.role == "footnote" {
             continue;
         }
         for span in &block.inline.spans {
             if let Annotation::Link(key, required) = &span.annotation {
-                refs.entry(key.clone())
-                    .and_modify(|must| *must |= *required)
-                    .or_insert(*required);
+                let entry = refs.entry(key.clone()).or_default();
+                entry.explicit |= *required;
+                entry.count += 1;
             }
         }
     }
@@ -1393,33 +1729,47 @@ fn references(pages: &[Page]) -> HashMap<Target, bool> {
 
 // Notes must immediately follow their citing block. Collect them before
 // writing any body records, including notes in a non-linear EPUB document.
-fn notes(pages: &mut [Page], refs: &HashMap<Target, bool>) -> HashMap<Target, Note> {
+fn notes(pages: &mut [Page], refs: &HashMap<Target, References>) -> HashMap<Target, Note> {
     let mut result = HashMap::new();
+    let mut remaining = TEXT_BUDGET as usize;
     for page in pages {
-        for def in &page.definitions {
+        for def in &mut page.definitions {
             let key = (page.path.clone(), def.id.clone());
-            let Some(&explicit) = refs.get(&key) else {
+            let Some(calls) = refs.get(&key) else {
                 continue;
             };
-            if !explicit && !def.semantic {
+            if !calls.explicit && !def.semantic {
+                continue;
+            }
+            if page.ambiguous.contains(&def.id) || result.contains_key(&key) {
+                page.warnings
+                    .insert(format!("Duplicate note id #{}. Check the target.", def.id));
                 continue;
             }
             let rows = &mut page.blocks[def.range.clone()];
-            if rows.iter().any(|r| r.image.is_some() || r.omitted) {
+            if rows.iter().any(|r| r.omitted) {
                 page.warnings
-                    .insert(format!("Complex note #{} left in reading order.", def.id));
+                    .insert("Overlapping note definitions. Check note targets.".into());
                 continue;
             }
+            // Repeating a large definition at every reference can inflate
+            // even a tiny book. Fall back to one lossless linked section.
+            let bytes = rows.iter().map(|r| r.inline.text.len() + 1).sum::<usize>();
+            let copies = bytes.saturating_mul(calls.count);
+            if copies > remaining
+                || rows
+                    .iter()
+                    .any(|r| r.image.is_some() || r.lang != rows[0].lang)
+            {
+                def.linked = true;
+                continue;
+            }
+            remaining -= copies;
             let text = rows
                 .iter()
                 .map(|r| r.inline.text.as_str())
                 .collect::<Vec<_>>()
                 .join("\n");
-            if result.contains_key(&key) {
-                page.warnings
-                    .insert(format!("Duplicate note id #{}. Check the target.", def.id));
-                continue;
-            }
             if rows.iter().any(|r| !r.inline.spans.is_empty()) {
                 page.warnings
                     .insert("Note formatting and links flattened to plain text.".into());
@@ -1569,7 +1919,77 @@ fn organize(book: &mut BookBuilder, pages: &mut [Page], outline: &[NavPoint]) ->
             }
         }
     }
+    separate_after_contents(pages, &mut sections);
     sections
+}
+
+/// A printed contents table may be followed by an unnumbered plate and
+/// dedication, or an unlisted epigraph in a separate spine document. The
+/// navigation outline alone would put these passages inside Contents.
+fn separate_after_contents(pages: &mut [Page], sections: &mut Vec<Section>) {
+    if pages.iter().all(|p| p.linked_tables.is_empty()) {
+        return;
+    }
+    let documents: HashMap<_, _> = pages
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.path.as_str(), i))
+        .collect();
+    let mut ends = HashMap::new();
+    for (doc, page) in pages.iter().enumerate() {
+        for table in &page.linked_tables {
+            let section = page.blocks[table.end - 1].section;
+            // A back-of-book index must not create front matter.
+            let mut links = page.blocks[table.clone()].iter().flat_map(Block::links);
+            if contents(&sections[section])
+                && links.all(|(path, id)| {
+                    documents.get(path.as_str()).is_some_and(|&dest| {
+                        dest > doc
+                            || (dest == doc
+                                && page.anchors.get(id).is_some_and(|&at| at >= table.end))
+                    })
+                })
+            {
+                ends.insert(section, (doc, table.end));
+            }
+        }
+    }
+    // Split only a leaf section after its last table. A nested contents
+    // hierarchy can return to its parent after intervening subsections.
+    for parent in sections.iter().filter_map(|s| s.parent) {
+        ends.remove(&parent);
+    }
+    for (index, (doc, end)) in ends {
+        let across_files = end == pages[doc].blocks.len();
+        let trailing: Vec<_> = pages[doc..]
+            .iter_mut()
+            .enumerate()
+            .flat_map(|(i, p)| &mut p.blocks[if i == 0 { end } else { 0 }..])
+            // Attached footnotes keep their provisional source section.
+            // They must not cut the surrounding reading order in two.
+            .filter(|b| !b.omitted)
+            .take_while(|b| b.section == index)
+            .collect();
+        let starts_with_plate = trailing.first().is_some_and(|b| b.image.is_some());
+        if (!across_files && !starts_with_plate)
+            || !trailing.iter().any(|b| b.image.is_none())
+            || trailing.iter().any(|b| b.links().next().is_some())
+        {
+            continue;
+        }
+        let section = sections.len();
+        sections.push(Section {
+            parent: sections[index].parent,
+            title: None,
+            role: "front-matter",
+            rank: 0,
+            starts_at: if across_files { 0 } else { end },
+            id: None,
+        });
+        for block in trailing {
+            block.section = section;
+        }
+    }
 }
 
 fn label(text: &str) -> String {
@@ -1581,6 +2001,7 @@ fn label(text: &str) -> String {
 
 struct Destination {
     section: usize,
+    note: bool,
     // An empty anchor can end one XHTML file just before a new chapter
     // starts in another. Confirm the visible label before crossing that seam.
     expected_label: Option<String>,
@@ -1597,13 +2018,8 @@ struct Links {
 impl Links {
     fn prepare(pages: &mut [Page], sections: &mut [Section]) -> Self {
         for section in sections.iter_mut() {
-            if let Some(title) = &section.title {
-                if matches!(
-                    label(title).trim_end_matches(['.', ':']),
-                    "contents" | "table of contents"
-                ) {
-                    section.role = "contents";
-                }
+            if contents(section) {
+                section.role = "contents";
             }
         }
         let mut links = Self::default();
@@ -1652,6 +2068,7 @@ impl Links {
                     (page.path.clone(), id.into()),
                     Destination {
                         section: block.section,
+                        note: false,
                         expected_label,
                     },
                 );
@@ -1710,6 +2127,53 @@ impl Links {
         links
     }
 
+    // A plain note record cannot carry a figure or a change of language.
+    // Keep such notes navigable as sections. From non-linear documents only
+    // include the requested ranges, never the rest of an auxiliary file.
+    fn link_notes(&mut self, pages: &mut [Page], linear: usize, sections: &mut Vec<Section>) {
+        for (index, page) in pages.iter_mut().enumerate() {
+            let auxiliary = index >= linear;
+            if auxiliary {
+                for block in &mut page.blocks {
+                    block.omitted = true;
+                }
+            }
+            for def in page.definitions.iter().filter(|def| def.linked) {
+                let rows = &mut page.blocks[def.range.clone()];
+                let parent = (!auxiliary).then_some(rows[0].section);
+                if parent.is_some_and(|i| rows.iter().any(|row| row.section != i)) {
+                    page.warnings
+                        .insert("A note crosses multiple sections. Retained source order.".into());
+                    continue;
+                }
+                let section = sections.len();
+                sections.push(Section {
+                    parent,
+                    title: None,
+                    role: def.role,
+                    rank: 0,
+                    starts_at: def.range.start,
+                    id: None,
+                });
+                for row in rows {
+                    row.section = section;
+                    row.omitted = false;
+                }
+                self.targets.insert(
+                    (page.path.clone(), def.id.clone()),
+                    Destination {
+                        section,
+                        note: true,
+                        expected_label: None,
+                    },
+                );
+                page.warnings.insert(
+                    "Complex or frequently repeated note retained as a linked section.".into(),
+                );
+            }
+        }
+    }
+
     fn finish(self, book: &mut BookBuilder, sections: &[Section]) {
         for (row, section, mut mark) in self.pending {
             let Some(to) = &sections[section].id else {
@@ -1753,6 +2217,14 @@ fn write_text(
 ) -> Result<()> {
     let inline = &block.inline;
     let lines = block.role == "line" && !inline.text.trim_matches('\n').is_empty();
+    // Verse can have thousands of marked lines in one preformatted block.
+    // Carry only annotations overlapping the current line to the next one.
+    let mut spans: Vec<_> = inline.spans.iter().collect();
+    if lines {
+        spans.sort_by_key(|s| s.range.start);
+    }
+    let mut upcoming = spans.into_iter().peekable();
+    let mut active = Vec::<&Span>::new();
     let mut from = 0;
     loop {
         let to = if lines {
@@ -1773,14 +2245,24 @@ fn write_text(
         let end = to.unwrap_or(inline.text.len());
         let text = &inline.text[from..end];
         if !text.is_empty() {
+            ensure!(book.blocks < 500_000, "too many text blocks in {path}");
+            active.retain(|s| s.range.end > from);
+            while let Some(span) = upcoming.next_if(|s| s.range.start < end) {
+                active.push(span);
+            }
+            ensure!(
+                text.len().saturating_mul(active.len()) <= TEXT_BUDGET as usize,
+                "excessive annotation density in a single block in {path}"
+            );
             let mut extra = json!({});
             if block.lang.is_some() && book.lang != block.lang {
                 extra["lang"] = json!(block.lang);
             }
             let mut marks = vec![];
+            let mut marked = HashSet::new();
             let mut attached = vec![];
             let mut last_link_end = 0;
-            for span in &inline.spans {
+            for span in &active {
                 let left = from.max(span.range.start);
                 let right = end.min(span.range.end);
                 if left >= right {
@@ -1789,18 +2271,19 @@ fn write_text(
                 let range = (left - from)..(right - from);
                 match &span.annotation {
                     Annotation::Mark(role) => {
+                        if !marked.insert((*role, left, right)) {
+                            continue;
+                        }
                         let mut mark = selector(text, range)?;
                         mark["role"] = (*role).into();
-                        if !marks.contains(&mark) {
-                            marks.push(mark);
-                        }
+                        marks.push(mark);
                     }
                     Annotation::Link(key, required) => {
-                        if let Some(note) = notes.get(key) {
+                        if let Some(note) = notes.get(key).filter(|_| block.role != "footnote") {
                             if left == span.range.start {
                                 attached.push((selector(text, range)?, note));
                             }
-                        } else if *required {
+                        } else if *required && !links.targets.get(key).is_some_and(|d| d.note) {
                             book.warn(
                                 path,
                                 &format!("Unresolved note {}#{}. Marker retained.", key.0, key.1),
@@ -1876,13 +2359,19 @@ fn emit(
             let asset = match loaded {
                 Ok(asset) => asset,
                 Err(e) => {
-                    let name = image
-                        .src
-                        .as_deref()
-                        .unwrap_or(&page.path)
-                        .chars()
-                        .take(96)
-                        .collect::<String>();
+                    // Do not echo a signed URL, data payload or URL credentials
+                    // into the review report. A local filename is useful.
+                    let src = image.src.as_deref().unwrap_or(&page.path);
+                    let name = if src.contains(':') || src.starts_with("//") {
+                        "non-file reference".to_owned()
+                    } else {
+                        src.split(['?', '#'])
+                            .next()
+                            .unwrap_or_default()
+                            .chars()
+                            .take(96)
+                            .collect()
+                    };
                     book.warn(&page.path, &format!("Skipped image {name:?}: {e}"));
                     if let Some(alt) = &image.alt {
                         book.parent = Some(select(book, sections, block.section));
@@ -1915,7 +2404,7 @@ fn emit(
                 );
                 if is_cover { "Cover" } else { "Image" }
             });
-            let full = is_cover || image.src.is_none();
+            let full = is_cover || image.full;
             let size = if full { "full" } else { "inset" };
             book.parent = Some(select(book, sections, block.section));
             book.block(None, "figure", json!({"alt":alt,"size":size,"asset":asset}));
@@ -1970,7 +2459,7 @@ pub fn import(book: &mut BookBuilder, path: &Path) -> Result<()> {
             for block in &mut page.blocks {
                 if block.role == "code"
                     && block.inline.text.lines().count() >= 3
-                    && !block.inline.text.contains(['|', '{', '}'])
+                    && !block.inline.text.contains(['|', '{', '}', '\t'])
                     && !block
                         .inline
                         .spans
@@ -1988,12 +2477,41 @@ pub fn import(book: &mut BookBuilder, path: &Path) -> Result<()> {
         }
         pages.push(page);
     }
+    finish(book, files, package, pages)
+}
+
+/// A semantic fragment from another importer has no filesystem or ZIP root.
+/// Its generated asset keys can only reference the supplied image bytes.
+pub(crate) fn embedded(
+    book: &mut BookBuilder,
+    fragment: &str,
+    images: HashMap<String, Vec<u8>>,
+    cover: Option<&str>,
+) -> Result<()> {
+    let mut files = Resources::new(Source::Embedded(images));
+    if let Some(name) = cover {
+        match files.image_path(book, name) {
+            Ok(id) => book.header["cover"] = id.into(),
+            Err(e) => book.warn("cover", &format!("Skipped cover image: {e}")),
+        }
+    }
+    let page = Page::parse(book, "FictionBook", fragment, false)?;
+    finish(book, files, Package::default(), vec![page])
+}
+
+fn finish(
+    book: &mut BookBuilder,
+    mut files: Resources,
+    package: Package,
+    mut pages: Vec<Page>,
+) -> Result<()> {
     let linear = pages.len();
     let refs = references(&pages);
+    let in_spine: HashSet<_> = package.spine.iter().collect();
     let extras: BTreeSet<_> = refs
         .keys()
         .map(|(name, _)| name)
-        .filter(|name| package.html.contains(*name) && !package.spine.contains(name))
+        .filter(|name| package.html.contains(*name) && !in_spine.contains(name))
         .collect();
     for name in extras {
         match files
@@ -2007,13 +2525,12 @@ pub fn import(book: &mut BookBuilder, path: &Path) -> Result<()> {
     let notes = notes(&mut pages, &refs);
     let mut sections = organize(book, &mut pages[..linear], &package.outline);
     let mut links = Links::prepare(&mut pages[..linear], &mut sections);
-    for (index, page) in pages.iter_mut().enumerate() {
+    links.link_notes(&mut pages, linear, &mut sections);
+    for page in &mut pages {
         for warning in &page.warnings {
             book.warn(&page.path, warning);
         }
-        if index < linear {
-            emit(book, &mut files, page, &mut sections, &notes, &mut links)?;
-        }
+        emit(book, &mut files, page, &mut sections, &notes, &mut links)?;
     }
     links.finish(book, &sections);
     ensure!(book.blocks > 0, "no readable contents in source");
@@ -2548,6 +3065,100 @@ mod tests {
     }
 
     #[test]
+    fn linked_contents_end_before_a_plate_or_separate_epigraph() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let opf = r#"<package xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <metadata><dc:title>Poems</dc:title></metadata><manifest>
+          <item id="map" href="map.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+          <item id="c" href="c.xhtml" media-type="application/xhtml+xml"/>
+          </manifest><spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/></spine></package>"#;
+        let nav = br#"<nav epub:type="toc"><ol><li><a href="a.xhtml#toc">Contents</a></li>
+            <li><a href="c.xhtml#one">First</a></li><li><a href="c.xhtml#two">Second</a></li></ol></nav>"#;
+        let table = r#"<h2 id="toc">Contents</h2><table>
+            <tr><td><a href="c.xhtml#one">I</a></td></tr>
+            <tr><td><a href="c.xhtml#two">II</a></td></tr></table>"#;
+        let plate = r#"<img src="plate.png" alt="Portrait"/>"#;
+        let extra = r#"<p><a href="c.xhtml#two">More</a></p>"#;
+        for (case, same_page, next_page, split) in [
+            ("epigraph", String::new(), "<p>Tail.</p>", true),
+            (
+                "portrait",
+                format!(
+                    r##"{plate}<p>Tail.</p><p>Note<a role="doc-noteref" href="#n">1</a></p>
+                <aside id="n" role="doc-footnote">Footnote.</aside><p>After.</p>"##
+                ),
+                "",
+                true,
+            ),
+            ("legend", "<p>Tail.</p>".into(), "", false),
+            (
+                "continued",
+                format!("{plate}<p>Tail.</p>{extra}"),
+                "",
+                false,
+            ),
+        ] {
+            let source = dir.path().join(format!("{case}.epub"));
+            let a = format!("{table}{same_page}");
+            let b = format!(r#"<title>Poems</title><div class="chapter">{next_page}</div>"#);
+            archive(
+                &source,
+                opf,
+                &[
+                    ("OPS/map.xhtml", nav),
+                    ("OPS/a.xhtml", a.as_bytes()),
+                    ("OPS/b.xhtml", b.as_bytes()),
+                    (
+                        "OPS/c.xhtml",
+                        br#"<h2 id="one">First</h2><h2 id="two">Second</h2>"#,
+                    ),
+                    ("OPS/plate.png", &picture(ImageFormat::Png)),
+                ],
+            )?;
+            let book = convert(&source)?;
+            let row = |text: &str| book.records.iter().find(|r| r["text"] == text).unwrap();
+            assert_eq!(row("I")["marks"][0]["to"], row("First")["parent"]);
+            assert_eq!(row("II")["marks"][0]["to"], row("Second")["parent"]);
+            assert_eq!(
+                row("Tail.")["parent"] != row("Contents")["parent"],
+                split,
+                "{case}"
+            );
+            if split {
+                let section = book
+                    .records
+                    .iter()
+                    .find(|r| r["id"] == row("Tail.")["parent"])
+                    .unwrap();
+                assert_eq!(section["role"], "front-matter");
+                assert!(section.get("title").is_none());
+            }
+            if let Some(image) = book.records.iter().find(|r| r["role"] == "figure") {
+                assert_eq!(image["parent"], row("Tail.")["parent"]);
+            }
+            if case == "portrait" {
+                assert_eq!(row("After.")["parent"], row("Tail.")["parent"]);
+                assert_eq!(row("Footnote.")["type"], "note");
+            }
+        }
+        let source = dir.path().join("back.html");
+        fs::write(dir.path().join("plate.png"), picture(ImageFormat::Png))?;
+        fs::write(
+            &source,
+            format!(
+                r#"<h2 id="one">First</h2><h2 id="two">Second</h2>
+            {}{plate}<p>Tail.</p>"#,
+                table.replace("c.xhtml", "")
+            ),
+        )?;
+        let book = convert(&source)?;
+        assert!(!book.records.iter().any(|r| r["role"] == "front-matter"));
+        Ok(())
+    }
+
+    #[test]
     fn split_file_anchors_require_a_matching_next_heading() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let source = dir.path().join("edges.epub");
@@ -2590,6 +3201,175 @@ mod tests {
             .filter(|i| i["message"].as_str().unwrap().contains("No unique section"))
             .count();
         assert_eq!(failures, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn auxiliary_notes_link_figures_and_mixed_languages_without_importing_unrelated_material()
+    -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("notes.epub");
+        let opf = r#"<package><metadata/><manifest>
+            <item id="book" href="book.xhtml" media-type="application/xhtml+xml"/>
+            <item id="other" href="other.xhtml" media-type="application/xhtml+xml"/>
+            <item id="image" href="art.png" media-type="image/png"/>
+        </manifest><spine><itemref idref="book"/><itemref idref="other" linear="no"/></spine></package>"#;
+        let text = br#"<html lang="en"><body><h1>Entry</h1>
+            <p>A<a href="other.xhtml#image" role="doc-noteref">1</a>
+            B<a href="other.xhtml#words" role="doc-noteref">2</a>.</p>
+            <p>End.</p></body></html>"#;
+        let other = br#"<p>Not a note.</p>
+            <aside role="doc-endnote" id="image">
+                <p>North.</p><img data-src="art.png" style="width:100%" alt="Map"/>
+            </aside>
+            <aside role="doc-footnote" id="words">
+                <p lang="en">Light.</p><p lang="fr">Lumiere.</p>
+            </aside><p>Unrelated.</p>"#;
+        let png = picture(ImageFormat::Png);
+        archive(
+            &file,
+            opf,
+            &[
+                ("OPS/book.xhtml", text),
+                ("OPS/other.xhtml", other),
+                ("OPS/art.png", &png),
+            ],
+        )?;
+        let book = convert(&file)?;
+        let rows = &book.records;
+        let find = |text: &str| rows.iter().find(|r| r["text"] == text).unwrap();
+        let marks = &find("A1 B2.")["marks"];
+        assert_eq!(marks[0]["to"], find("North.")["parent"]);
+        assert_eq!(marks[1]["to"], find("Light.")["parent"]);
+        assert_eq!(marks[1]["to"], find("Lumiere.")["parent"]);
+        assert_eq!(find("Lumiere.")["lang"], "fr");
+        let figure = rows.iter().find(|b| b["alt"] == "Map").unwrap();
+        assert_eq!(figure["parent"], marks[0]["to"]);
+        assert_eq!(figure["size"], "full");
+        assert_eq!(book.image(figure["asset"].as_str().unwrap())?.0, png);
+        assert!(
+            !rows
+                .iter()
+                .any(|b| b["text"] == "Unrelated." || b["text"] == "Not a note.")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ambiguous_notes_never_cite_a_guessed_definition_and_math_alternatives_appear_once()
+    -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("notes.html");
+        fs::write(
+            &path,
+            r##"<p>First <math alttext="x^2"><msup><mi>x</mi><mn>2</mn></msup></math>
+            plus <math><semantics><mi>y</mi><annotation>duplicate</annotation></semantics></math><a href="#n" role="doc-noteref">1</a></p>
+            <aside role="doc-footnote" id="n">First note.</aside>
+            <aside role="doc-footnote" id="n">Other note.</aside>"##,
+        )?;
+        let book = convert(&path)?;
+        let text = book
+            .records
+            .iter()
+            .filter_map(|r| r["text"].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(text, ["First x^2 plus y1", "First note.", "Other note."]);
+        assert_eq!(book.counts["notes"], 0);
+        let review = fs::read_to_string(path.with_extension("nou.review.json"))?;
+        assert!(review.contains("Duplicate note id"));
+        Ok(())
+    }
+
+    #[test]
+    fn rectangular_tables_keep_empty_cells_marks_and_citable_notes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("table.html");
+        fs::write(
+            &source,
+            r##"<h1>Measurements</h1>
+            <table><caption>Table 1</caption>
+              <thead><tr><th>月</th><th>海</th><th>海</th></tr></thead>
+              <tbody><tr><td></td><td><em>重</em></td><td>重<a href="#fn" role="doc-noteref">1</a></td></tr>
+              <tr><td><a href="#next">Source</a></td><td></td><td></td></tr></tbody></table>
+            <aside id="fn" role="doc-footnote">On water.</aside>
+            <h1 id="next">Details</h1><p>Text.</p>
+            <table><tr><td colspan="2">Both</td></tr><tr><td>A</td><td>B</td></tr></table>"##,
+        )?;
+        let book = convert(&source)?;
+        let rows = &book.records;
+        let i = rows.iter().position(|b| b["role"] == "code").unwrap();
+        let table = &rows[i];
+        assert_eq!(rows[i - 1]["text"], "Table 1");
+        assert_eq!(rows[i - 1]["role"], "caption");
+        let text = table["text"].as_str().unwrap();
+        assert_eq!(text, "月\t海\t海\n\t重\t重1\nSource\t\t");
+        let marks = table["marks"].as_array().unwrap();
+        assert_eq!(marks.len(), 5);
+        assert_eq!(marks[1]["role"], "strong");
+        assert_eq!(
+            nou::anchors::locate(text, &marks[1])?.start,
+            text.find('海').unwrap()
+        );
+        assert_eq!(
+            nou::anchors::locate(text, &marks[2])?.start,
+            text.rfind('海').unwrap()
+        );
+        assert_eq!(
+            nou::anchors::locate(text, &marks[3])?.start,
+            text.find('重').unwrap()
+        );
+        assert_eq!(rows[i + 1]["text"], "On water.");
+        assert_eq!(rows[i + 1]["target"]["block"], table["id"]);
+        assert_eq!(marks[4]["to"], rows[i + 2]["id"]);
+        assert_eq!(rows.iter().filter(|b| b["role"] == "code").count(), 1);
+        assert!(rows.iter().any(|b| b["text"] == "Both"));
+        Ok(())
+    }
+
+    #[test]
+    fn nested_lists_keep_counters_indents_and_combined_text_styles() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("list.html");
+        fs::write(
+            &source,
+            r#"<ol start="8" reversed>
+          <li>Start<ul><li>海 <span style="font-weight: 800; font-style:italic; vertical-align:super">海</span></li>
+          <li>• Literal.</li></ul></li>
+          <li value="4"><p>Reset.</p></li><li>End.</li></ol>
+          <ul style="list-style-type:none"><li>Plain.</li></ul>"#,
+        )?;
+        let book = convert(&source)?;
+        let items: Vec<_> = book
+            .records
+            .iter()
+            .filter(|b| b["role"] == "item")
+            .collect();
+        let texts: Vec<_> = items.iter().map(|b| b["text"].as_str().unwrap()).collect();
+        assert_eq!(
+            texts,
+            [
+                "8. Start",
+                "  • 海 海",
+                "  • Literal.",
+                "4. Reset.",
+                "3. End.",
+                "Plain."
+            ]
+        );
+        let marks = items[1]["marks"].as_array().unwrap();
+        assert_eq!(
+            marks
+                .iter()
+                .map(|m| m["role"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["emphasis", "strong", "superscript"]
+        );
+        for mark in marks {
+            assert_eq!(
+                nou::anchors::locate(texts[1], mark)?.start,
+                texts[1].rfind('海').unwrap()
+            );
+        }
         Ok(())
     }
 

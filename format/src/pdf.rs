@@ -5,10 +5,17 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use image::{DynamicImage, ExtendedColorType, RgbImage, codecs::jpeg::JpegEncoder};
+use nou::anchors::{locate, selector};
 use pdfium_render::prelude::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashMap, env, path::Path};
+use std::{
+    collections::HashMap,
+    env,
+    io::Write,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -62,6 +69,34 @@ impl Group {
             marks: vec![],
         }
     }
+}
+
+/// A plate has one transcript. A selector unique inside one source block can
+/// become ambiguous when the same text occurs in a neighboring block.
+fn plate_transcript(blocks: &[Group]) -> Result<(String, Vec<Value>)> {
+    let value = blocks
+        .iter()
+        .map(|block| block.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut marks = Vec::new();
+    let mut offset = 0;
+    for block in blocks {
+        for mark in &block.marks {
+            let span = locate(&block.text, mark)?;
+            let mut anchored = mark.clone();
+            if locate(&value, mark).is_err() {
+                let context = selector(&value, offset + span.start..offset + span.end)?;
+                let fields = anchored.as_object_mut().context("invalid plate mark")?;
+                fields.remove("prefix");
+                fields.remove("suffix");
+                fields.extend(context.as_object().unwrap().clone());
+            }
+            marks.push(anchored);
+        }
+        offset += block.text.len() + 1;
+    }
+    Ok((value, marks))
 }
 
 impl Profile {
@@ -804,13 +839,31 @@ impl ContentsPage {
     }
 }
 
+// GUI imports and the command-line converter share the same discovery order.
+// Only inspect the executable directory, never the directory of the source PDF.
+fn companion(executable: &Path) -> Option<PathBuf> {
+    let path = executable.with_file_name(Pdfium::pdfium_platform_library_name());
+    let meta = path.symlink_metadata().ok()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return None;
+        }
+    }
+    meta.is_file().then_some(path)
+}
+
 pub fn import(
     book: &mut BookBuilder,
     path: &Path,
     profile: Option<&Path>,
     ocr: Option<&Path>,
 ) -> Result<()> {
-    let bindings = match env::var_os("NOU_PDFIUM") {
+    let library = env::var_os("NOU_PDFIUM")
+        .map(PathBuf::from)
+        .or_else(|| env::current_exe().ok().and_then(|exe| companion(&exe)));
+    let bindings = match library {
         Some(dll) => Pdfium::bind_to_library(&dll),
         None => Pdfium::bind_to_system_library(),
     }
@@ -821,6 +874,15 @@ pub fn import(
         .context("opening PDF. Use an accessible, unprotected source")?;
     let count = usize::from(doc.pages().len());
     ensure!(count > 0, "PDF contains no pages");
+    // Only the desktop reader requests progress. Keep CLI output unchanged.
+    let report = env::var_os("NOU_READER_PIPE").is_some();
+    let mut last = Instant::now();
+    let mut progress = |phase: &str, n: usize| {
+        if report && (n == 1 || n == count || last.elapsed() >= Duration::from_millis(250)) {
+            let _ = writeln!(std::io::stderr(), "@nou {phase} {n} {count}");
+            last = Instant::now();
+        }
+    };
     let digest = if profile.is_some() || ocr.is_some() {
         identity(path)?
     } else {
@@ -854,6 +916,7 @@ pub fn import(
     let mut heads = HashMap::new();
     for index in 0..doc.pages().len() {
         let n = usize::from(index) + 1;
+        progress("text", n);
         let page = doc
             .pages()
             .get(index)
@@ -876,6 +939,7 @@ pub fn import(
     let mut contents_pages = Vec::new();
     for (index, mut text) in pages.into_iter().enumerate() {
         let n = index + 1;
+        progress("scan", n);
         let mut title = None;
         if let Some(entries) = sections.remove(&n) {
             for entry in entries {
@@ -951,13 +1015,9 @@ pub fn import(
                 );
                 format!("Source page {label}. No readable text detected.")
             };
-            let value = blocks
-                .iter()
-                .map(|b| b.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let (value, marks) = plate_transcript(&blocks)
+                .with_context(|| format!("checking plate selectors on PDF page {n}"))?;
             let mut extra = json!({"source":source,"asset":asset,"alt":alt,"size":"full"});
-            let marks: Vec<_> = blocks.iter().flat_map(|block| &block.marks).collect();
             if !marks.is_empty() {
                 extra["marks"] = json!(marks);
             }
@@ -979,12 +1039,34 @@ pub fn import(
             "output_chars":book.body[body_start..].iter().filter_map(|r|r["text"].as_str()).map(|s| s.chars().count()).sum::<usize>()
         }));
     }
-    ContentsPage::resolve(book, contents_pages)
+    ContentsPage::resolve(book, contents_pages)?;
+    progress("check", count);
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn converter_finds_only_regular_library_files_beside_its_executable() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let program = dir.path().join("nou");
+        let dll = dir.path().join(Pdfium::pdfium_platform_library_name());
+        assert!(companion(&program).is_none());
+        std::fs::create_dir(&dll)?;
+        assert!(companion(&program).is_none());
+        std::fs::remove_dir(&dll)?;
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&program, &dll)?;
+            assert!(companion(&program).is_none());
+            std::fs::remove_file(&dll)?;
+        }
+        std::fs::write(&dll, b"fixture")?;
+        assert_eq!(companion(&program), Some(dll));
+        Ok(())
+    }
 
     fn line(text: &str, x: f32, y: f32) -> Line {
         Line {
@@ -1003,6 +1085,21 @@ mod tests {
         assert!(Profile::load(Some(&path), "test", 2).is_err());
         let profile = Profile::load(Some(&path), "test", 3).unwrap();
         assert!(includes(&profile.literal, 3));
+    }
+
+    #[test]
+    fn plate_marks_remain_bound_to_the_original_occurrence() -> Result<()> {
+        let mut one = Group::new("line", "月. Stay.".into());
+        one.marks.push(json!({"role":"emphasis","quote":"Stay"}));
+        let mut two = Group::new("line", "月. Stay.".into());
+        two.marks
+            .push(json!({"role":"link","quote":"Stay","to":"s2"}));
+        let (text, marks) = plate_transcript(&[one, two])?;
+        assert_eq!(text, "月. Stay.\n月. Stay.");
+        assert_eq!(locate(&text, &marks[0])?.start, text.find("Stay").unwrap());
+        assert_eq!(locate(&text, &marks[1])?.start, text.rfind("Stay").unwrap());
+        assert_eq!(marks[1]["to"], "s2");
+        Ok(())
     }
 
     #[test]

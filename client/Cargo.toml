@@ -10,13 +10,13 @@ nou = { path = "../format", default-features = false }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 tiny_http = "0.12"
 fontdb = "0.23"
 url = "2"
+unicode-segmentation = "1.12"
+tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 wry = { version = "0.52", default-features = false, features = ["protocol"] }
 tao = "0.34"
-
-[dev-dependencies]
-tempfile.workspace = true

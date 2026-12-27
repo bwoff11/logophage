@@ -4,7 +4,7 @@ Every physical page gets an embedded image, including blank leaves. Text blocks 
 
 ## Build and run
 
-Build the converter with `cargo build --release --locked -p nou`. The examples use `nou` for that binary. PDF import loads a compatible PDFium shared library at runtime. Set `NOU_PDFIUM` to the full path of `pdfium.dll` or `libpdfium.so` if the system loader cannot find it. Reading and checking a converted edition require neither PDFium nor OCR.
+Build the converter with `cargo build --release --locked -p nou`. The examples use `nou` for that binary. PDF import loads a compatible PDFium shared library at runtime. Both the app and the CLI check `NOU_PDFIUM` first. Otherwise the converter checks for `pdfium.dll` (Windows) or `libpdfium.so` (Linux) beside its executable, then tries the system library. Reading and checking a converted edition require neither PDFium nor OCR.
 
 ```sh
 nou convert "books/source.pdf" -o ".work/first.nou" --lang en
@@ -16,13 +16,17 @@ Inspect `first.nou.review.json`. Each page reports the extraction engine, charac
 
 ## Local OCR
 
+In **Add books**, expand **Book details** for a PDF and select **Run local OCR on this PDF**. Install Tesseract and the language data first. The desktop reader looks in `Program Files\Tesseract-OCR` on Windows and `/usr/bin` or `/usr/local/bin` on Linux. Set `NOU_TESSERACT` to the full path of `tesseract.exe` or `tesseract` before starting Logophage to use another installation.
+
+The CLI accepts an executable name on your path or a complete path.
+
 ```sh
 nou convert "books/source.pdf" --ocr tesseract -o ".work/ocr.nou"
 ```
 
-Supply the Tesseract executable or a cache directory. Set `NOU_OCR_LANG` to the installed language code, such as `eng` (default) or `fra+eng`. Tesseract handles its own language data. The importer compares OCR confidence and coverage with the embedded text, page by page. A page without defensible text remains an image.
+Set `NOU_OCR_LANG` to the installed language code, such as `eng` (default) or `fra+eng`. The importer compares OCR confidence and coverage with the embedded text, page by page. A page without defensible text remains an image. OCR stops if Tesseract takes more than two minutes on one page. Cancelling or failing a conversion leaves the source intact and publishes no partial edition.
 
-A cache contains `source.json` with `source` (lowercase SHA-256 of the PDF) and `pages` (physical page count). Each `1.json`, `2.json` and subsequent file describes a single page. Coordinates are PDF points measured from the top left. Confidence ranges from 0 to 100.
+The CLI also accepts a cache directory with `--ocr`. A cache contains `source.json` with `source` (lowercase SHA-256 of the PDF) and `pages` (physical page count). Each `1.json`, `2.json` and subsequent file describes a single page. Coordinates are PDF points measured from the top left. Confidence ranges from 0 to 100.
 
 ```json
 {"page":1,"confidence":94,"lines":[{"text":"The Crossing","box":[42,70,198,89],"first":true}]}
@@ -64,7 +68,7 @@ Corrections belong to one exact source. Compute the digest with `sha256sum books
 - `single_column` reorders fragments by vertical position and joins fragments on a shared baseline. Use only after checking the layout.
 - `literal` retains extracted line breaks. `plates` displays the full image with an optional, searchable transcript. Prefer plates when position carries meaning.
 - `monochrome` accepts ranges like `[[3,5]]`. It opts into compact rendering for suitable text pages. Check fine lines, shading and color before accepting it.
-- `replace` replaces the **entire transcript** for each named page. Supply every block, preserving any confirmed emphasis. An empty list is allowed only for a described plate, such as a verified blank leaf with stray OCR noise. The converter keeps the page image.
+- `replace` replaces the **entire transcript** for each named page. Supply every block, preserving any confirmed emphasis. Select marked text within its own block. The converter keeps selectors unambiguous when merging blocks into a plate transcript. An empty list is allowed only for a described plate, such as a verified blank leaf with stray OCR noise. The converter keeps the page image.
 
 Uncertain transcripts carry `source.status` of `uncertain`, including automatically transcribed plates. Reviewed replacements carry `reviewed` unless invalid text is still detected. `nou read` includes that status with each affected block.
 
