@@ -172,12 +172,56 @@ impl Phrase {
     }
 }
 
+// Keep just the open section path. A note inherits the location of its
+// preceding block, including when that block did not match the query.
+#[derive(Default)]
+struct PreviewLocation {
+    sections: Vec<(String, String)>,
+    page: Option<String>,
+}
+
+impl PreviewLocation {
+    fn observe(&mut self, row: &Value) {
+        let Some(parent) = row["parent"].as_str() else {
+            return;
+        };
+        while self.sections.last().is_some_and(|(id, _)| id != parent) {
+            self.sections.pop();
+        }
+        if row["type"] == "section" {
+            let title = row["title"].as_str().unwrap_or_default();
+            self.sections
+                .push((row["id"].as_str().unwrap().to_owned(), Self::label(title)));
+        } else {
+            self.page = row["source"]["label"].as_str().map(Self::label);
+        }
+    }
+
+    fn label(value: &str) -> String {
+        let mut letters = value.chars();
+        let mut label: String = letters.by_ref().take(100).collect();
+        if letters.next().is_some() {
+            label.push('…');
+        }
+        label
+    }
+
+    fn title(&self) -> Option<&str> {
+        self.sections
+            .iter()
+            .rev()
+            .map(|(_, title)| title.as_str())
+            .find(|s| !s.is_empty())
+    }
+}
+
 fn search(id: &str, path: &Path, phrase: &Phrase, active: &Weak<()>) -> Result<Value> {
     ensure!(path.symlink_metadata()?.is_file(), "Edition changed");
     let mut input = BufReader::with_capacity(65536, File::open(path)?);
     let mut line = String::new();
     let mut state = nou::validation::State::default();
     let mut results = Vec::new();
+    let mut location = PreviewLocation::default();
     let mut total = 0;
     let mut first = true;
     loop {
@@ -198,6 +242,9 @@ fn search(id: &str, path: &Path, phrase: &Phrase, active: &Weak<()>) -> Result<V
             break;
         }
         state.accept(&row)?;
+        if results.len() < PREVIEWS {
+            location.observe(&row);
+        }
         let Some(text) = row["text"].as_str() else {
             continue;
         };
@@ -220,6 +267,7 @@ fn search(id: &str, path: &Path, phrase: &Phrase, active: &Weak<()>) -> Result<V
                 .map_or(text.len(), |(i, _)| end + i);
             results.push(json!({
                 "block":row["id"], "footnote":row["type"]=="note",
+                "section":location.title(), "page":location.page,
                 "first":total, "count":count, "start":text[..start].encode_utf16().count(),
                 "before":&text[left..start],
                 "match":&text[start..end],
@@ -289,6 +337,7 @@ mod tests {
         assert_eq!(
             books[0]["results"][1],
             json!({
+                "section":"The Landing","page":null,
                 "block":"n1","first":1,"count":1,"footnote":true,"start":9,
                 "before":"Ring the ","match":"bell","after":" behind the audience.","continues":false
             })
@@ -297,6 +346,24 @@ mod tests {
         assert_eq!(books[1], json!({"id":"fall.en.1","total":0,"results":[]}));
         assert!(run(&mut reader, "bell", &[])?.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn labels_follow_sections_and_notes_without_leaking_previous_pages() {
+        let mut place = PreviewLocation::default();
+        place.observe(&json!({"type":"section","id":"s","parent":"book","title":"Book I"}));
+        place.observe(&json!({"type":"section","id":"a","parent":"s","title":"A landing"}));
+        place.observe(&json!({"type":"block","parent":"a","source":{"label":"vii"}}));
+        place.observe(&json!({"type":"note","target":{"block":"b1"}}));
+        assert_eq!(place.title(), Some("A landing"));
+        assert_eq!(place.page.as_deref(), Some("vii"));
+        place.observe(&json!({"type":"section","id":"b","parent":"s"}));
+        place.observe(&json!({"type":"block","parent":"b"}));
+        assert_eq!(place.title(), Some("Book I"));
+        assert!(place.page.is_none());
+        place.observe(&json!({"type":"section","id":"c","parent":"book","title":"海".repeat(300)}));
+        assert_eq!(place.title().unwrap().chars().count(), 101);
+        assert!(place.title().unwrap().ends_with('…'));
     }
 
     #[test]

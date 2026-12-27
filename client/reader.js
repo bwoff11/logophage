@@ -26,8 +26,9 @@ function sidebar(show) {
 }
 function follow() {
   const nav = $("chapters"),
-    active = nav.querySelector('[aria-current="true"]');
-  if (!active || active.hidden || !nav.clientHeight) return;
+    current = nav.querySelector('[aria-current="true"]');
+  if (!current || current.hidden || !nav.clientHeight) return;
+  const active = current.closest("details:not([open])")?.querySelector("summary") || current;
   const top = active.getBoundingClientRect().top - nav.getBoundingClientRect().top;
   if (top < 0 || top + active.offsetHeight > nav.clientHeight) nav.scrollTop += top - nav.clientHeight / 3;
 }
@@ -52,6 +53,18 @@ function filterChapters() {
     if (!section.link.hidden) matches++;
   }
   const nav = $("chapters");
+  const opening = nav.querySelector("details");
+  if (opening) {
+    if (term) {
+      opening.dataset.wasOpen ??= String(opening.open);
+      opening.hidden = !opening.querySelector("button:not([hidden])");
+      opening.open = !opening.hidden;
+    } else if ("wasOpen" in opening.dataset) {
+      opening.hidden = false;
+      opening.open = opening.dataset.wasOpen === "true";
+      delete opening.dataset.wasOpen;
+    }
+  }
   nav.querySelector("p")?.remove();
   if (!matches) nav.append(el("p", "", "No matching chapters."));
   if (!term) follow();
@@ -67,7 +80,9 @@ $("chapterFilter").onkeydown = (event) => {
     if (!mobile.matches) vp.focus({ preventScroll: true });
     return;
   }
-  const first = $("chapters").querySelector("button:not([hidden])");
+  const first = $("chapters").querySelector(
+    ":scope > button:not([hidden]), details[open] button:not([hidden])"
+  );
   if (!first) return;
   if (event.key === "Enter") {
     event.preventDefault();
@@ -79,6 +94,30 @@ $("chapterFilter").onkeydown = (event) => {
     first.focus();
   }
 };
+function buildContents() {
+  const nav = $("chapters");
+  nav.replaceChildren();
+  // Keep the original order and full labels. Only group pages with
+  // unambiguous boundaries, a cover followed by an early contents section.
+  const first = sections.findIndex((section) => section.role === "contents");
+  let opening;
+  if (sections[0].role === "cover" && first >= 3 && first <= 10) {
+    opening = el("details", "opening");
+    const summary = el("summary", "", "Opening pages");
+    summary.prepend(icon("right"));
+    opening.append(summary);
+    nav.append(opening);
+  }
+  for (const [i, section] of sections.entries()) {
+    if (!pages[section.start]) continue;
+    section.link = navItem(
+      opening && i < first ? opening : nav,
+      section.title,
+      section.start,
+      section.level
+    );
+  }
+}
 function navItem(list, title, index, level = 0) {
   const b = button("", () => {
     if (mobile.matches) sidebar(false);
@@ -89,10 +128,19 @@ function navItem(list, title, index, level = 0) {
     }
     if (pages[index].section.role === "contents") mode = "text";
     go(index);
+    vp.focus({ preventScroll: true });
   });
   b.style.paddingLeft = 11 + Math.min(40, level * 14) + "px";
+  b.title = title;
   const caption = el("span", "", title);
   caption.dir = "auto";
+  if (list === $("chapters")) {
+    const prefix = title.match(/^chapter\s+(\d{1,4}|[IVXLCDM]{1,7})\b[.:—–-]?\s+(?=\S)/iu);
+    if (prefix) {
+      caption.textContent = title.slice(prefix[0].length);
+      b.append(el("span", "chapterNumber", prefix[1]));
+    }
+  }
   b.append(caption, el("small", "", pages[index].label));
   list.append(b);
   return b;
@@ -100,6 +148,32 @@ function navItem(list, title, index, level = 0) {
 function fullLink(block) {
   if (!block || block.role === "figure" || block.role === "heading") return;
   return block.marks?.find((m) => m.role === "link" && m.quote.trim() === block.text?.trim())?.to;
+}
+// A source page can link just the printed folios, leaving the dot leaders
+// in the transcript. Expand the hit area only for a series of confirmed
+// page links. Never infer a destination from the text on the page.
+function printedContents(page) {
+  const rows = [];
+  let leaders = false;
+  for (const b of page.blocks) {
+    if (b.role !== "paragraph" || b.marks?.length !== 1 || !b.text || b.text.length > 512) continue;
+    const mark = b.marks[0];
+    if (mark.role !== "link" || mark.suffix || !b.text.endsWith(" " + mark.quote)) continue;
+    const label = pages[sectionMap.get(mark.to)?.start]?.label;
+    if (label !== mark.quote || !/^(?:[0-9]+|[IVXLCDM]+)$/i.test(label)) continue;
+    const number = b.text.length - label.length;
+    if (b.text.indexOf((mark.prefix || "") + label) + (mark.prefix || "").length !== number) continue;
+    const prefix = b.text.slice(0, number).trimEnd();
+    const title = prefix.replace(/\s[.·…][\s.·…]*[.·…]$/u, "").trimEnd();
+    if (!title) continue;
+    if (title.length !== prefix.length) leaders = true;
+    rows.push([b, { to: mark.to, end: title.length, number }]);
+  }
+  if (rows.length < 2 || (!leaders && page.section.role !== "contents")) return;
+  for (const [b, entry] of rows) b.entry = entry;
+  const heading = page.blocks[page.blocks.indexOf(rows[0][0]) - 1];
+  if (heading?.role === "paragraph" && /^(chapter|section|part) page$/i.test(heading.text))
+    heading.columnLabels = true;
 }
 const footnotes = new Map();
 function parse(data) {
@@ -159,6 +233,7 @@ function parse(data) {
   if (!pages.length) throw Error("No readable pages found.");
   let wordOffset = 0;
   for (const p of pages) {
+    if (p.source) printedContents(p);
     p.firstWord = wordOffset;
     for (const b of p.blocks) {
       // An estimate for the clock only. Exact word selectors are defined by nou.
@@ -181,12 +256,14 @@ function updateBookHeader() {
   if (image) image.id = "cover";
   $("bookBinding").replaceWith(cover);
 }
-async function openBook(index) {
+async function openBook(index, ticket = ++requestNumber) {
   narrator.stop();
-  const ticket = ++requestNumber;
   const edition = books[index];
   const response = await fetch("/book/" + editionKey(edition));
-  if (ticket !== requestNumber) return;
+  if (ticket !== requestNumber) {
+    await response.body?.cancel();
+    return;
+  }
   if (!response.ok) throw Error("The edition could not be read. Run the format checker.");
   const data = await response.json();
   if (ticket !== requestNumber) return;
@@ -198,30 +275,28 @@ async function openBook(index) {
   if (bookIndex < 0) throw Error("This edition has left the library.");
   book = books[bookIndex];
   parse(data);
-  linkTrail.length = 0;
-  $("returnLink").hidden = true;
+  linkTrail.length = forwardTrail.length = 0;
+  updateHistory();
   save(book.id + ":lastRead", Date.now());
   if (book.previous && !load(book.id + ":position", null)) {
     const old = load(book.previous + ":position", null);
     if (old?.total === pages.length && pages[old.index]) {
       save(book.id + ":position", old);
-      save(book.id + ":bookmarks", load(book.previous + ":bookmarks", []));
+      if (load(book.id + ":bookmarks", null) === null)
+        save(book.id + ":bookmarks", load(book.previous + ":bookmarks", []));
     }
   }
   save("book", book.id);
   save("inLibrary", false);
   updateBookHeader();
   $("chapterFilter").value = "";
-  $("chapters").replaceChildren();
-  for (const section of sections) {
-    if (pages[section.start])
-      section.link = navItem($("chapters"), section.title, section.start, section.level);
-  }
+  buildContents();
   bookmarks.read();
   tab("contents");
   notebook.load(data.notebook);
   $("progress").max = Math.max(1, pages.length - 1);
   $("progress").disabled = pages.length < 2;
+  skim.reset();
   $("tools").classList.toggle("noScans", !pages.some((p) => p.source));
   syncTools();
   const state = load(book.id + ":position", {});
@@ -242,7 +317,8 @@ function syncTools() {
   $("runningBook").hidden = sources || finder.active();
   $("findSteps").hidden = !finder.active();
 }
-const linkTrail = [];
+const linkTrail = [],
+  forwardTrail = [];
 function sectionLink(to) {
   const dest = sectionMap.get(to);
   const a = el("a", "internal");
@@ -262,29 +338,37 @@ paper.addEventListener("click", (event) => {
   setMode("text", dest.start);
   vp.focus({ preventScroll: true });
 });
+function updateHistory() {
+  $("returnLink").hidden = !linkTrail.length;
+  $("forwardLink").hidden = !forwardTrail.length;
+}
 function beforeJump(to) {
+  forwardTrail.length = 0;
   linkTrail.push({ ...locationNow(), to });
   if (linkTrail.length > 50) linkTrail.shift();
-  $("returnLink").hidden = false;
+  updateHistory();
 }
-function returnToLink() {
-  const entry = linkTrail.pop();
+function travel(forward) {
+  const entry = (forward ? forwardTrail : linkTrail).pop();
   if (!entry) return;
-  $("returnLink").hidden = !linkTrail.length;
+  // History stops at the edition boundary. A shelf hit also restores the
+  // library's filter state, which belongs to the results view.
+  if (entry.shelf || entry.previousBook) forwardTrail.length = 0;
+  else (forward ? linkTrail : forwardTrail).push(locationNow());
+  updateHistory();
   if (finder.active()) finder.reset(true);
   mode = entry.mode;
   go(entry.index, entry.offset, entry.anchor);
   if (entry.shelf) {
-    passages.back(entry.shelf);
-    return;
-  }
-  if (entry.library) {
-    showLibrary(true);
+    backToShelf(entry.shelf);
     return;
   }
   if (entry.previousBook) {
     const previous = books.findIndex((ed) => ed.id === entry.previousBook);
-    if (previous >= 0) readVolume(previous);
+    if (previous >= 0)
+      readVolume(previous).then((opened) => {
+        if (opened) for (const [key, value] of entry.saved) save(key, value);
+      });
     else showLibrary(true);
     return;
   }
@@ -292,7 +376,8 @@ function returnToLink() {
     entry.to && Array.from(paper.querySelectorAll("a.internal")).find((a) => a.dataset.to === entry.to);
   (origin || vp).focus({ preventScroll: true });
 }
-$("returnLink").onclick = returnToLink;
+$("returnLink").onclick = () => travel(false);
+$("forwardLink").onclick = () => travel(true);
 function annotated(node, b, inlineLinks = true) {
   const text = b.text || "";
   const ranges = (b.marks || []).map((m) => {
@@ -301,6 +386,15 @@ function annotated(node, b, inlineLinks = true) {
   });
   ranges.push(...notebook.spans(b.id));
   ranges.push(...finder.spans(b.id));
+  // Keep every source character inside the same data-block, including
+  // leaders. Search, note ranges and citation offsets stay in source order.
+  let columns;
+  if (b.entry) {
+    columns = [el("span", "entry-label"), el("span", "leader"), el("small", "entry-page")];
+    columns[1].setAttribute("aria-hidden", "true");
+    node.append(...columns);
+    ranges.push({ start: b.entry.end, end: b.entry.number, role: "leader" });
+  }
   const chapter = node.tagName === "H1" && !b.marks?.length && chapterLabel(text);
   let label;
   if (chapter) {
@@ -328,6 +422,7 @@ function annotated(node, b, inlineLinks = true) {
       previous = active;
     }
     let parent = link || (label && start < chapter.length ? label : node);
+    if (columns) parent = columns[start < b.entry.end ? 0 : start < b.entry.number ? 1 : 2];
     for (const mark of spans) {
       if (mark.role === "speaker") {
         if (start === mark.start) node.append(el("span", "speaker", mark.name));
@@ -365,6 +460,7 @@ function annotated(node, b, inlineLinks = true) {
 }
 function renderBlock(b, drop) {
   const node = el("div", "block " + b.role);
+  if (b.columnLabels) node.classList.add("contents-columns");
   if (b.lang) node.lang = b.lang;
   if (b.text && b.role !== "code") node.dir = "auto";
   if (drop) node.classList.add("drop");
@@ -400,6 +496,15 @@ function renderBlock(b, drop) {
     enlarge.title = b.source ? "View printed page" : "Enlarge illustration";
     enlarge.append(image);
     node.append(enlarge);
+    if (b.source?.asset === b.asset) {
+      node.classList.add("pageReplica");
+      const caption = b.text
+        ? b.source.status === "uncertain"
+          ? "Uncertain transcript · check the scan"
+          : "Page transcript"
+        : "No transcript for this page";
+      node.append(el("div", "replicaLabel", caption));
+    }
     if (b.text) {
       const details = el("details");
       const label = b.source?.status === "uncertain" ? "Transcript · check scan" : "Transcript";
@@ -481,7 +586,14 @@ function render(index) {
       if (!(b === opening && b.role === "heading" && showTitle)) {
         const target = fullLink(b);
         if (target) contentsRow(leaf, b, target);
-        else
+        else if (b.entry) {
+          const row = sectionLink(b.entry.to);
+          row.classList.add("contents-row", "printed-row");
+          row.dataset.block = b.id;
+          if (b.lang) row.lang = b.lang;
+          annotated(row, b, false);
+          leaf.append(row);
+        } else
           leaf.append(
             renderBlock(
               b,
@@ -521,6 +633,7 @@ function render(index) {
 
 function focusMode() {
   keepPlace(toggleFocus);
+  vp.focus({ preventScroll: true });
 }
 function toggleFocus() {
   const active = document.body.classList.toggle("immersive");
@@ -528,14 +641,18 @@ function toggleFocus() {
   if (active && mobile.matches) sidebar(false);
 }
 $("focus").onclick = focusMode;
-$("panel").onclick = () => sidebar(document.body.classList.contains("closed"));
+$("panel").onclick = (event) => {
+  const open = document.body.classList.contains("closed");
+  sidebar(open);
+  if (!mobile.matches && open && event.detail === 0)
+    $("tabs").querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+};
 $("shade").onclick = $("closeShelf").onclick = () => sidebar(false);
 mobile.onchange = () => sidebar(!mobile.matches && load("sidebar", true));
 $("back").onclick = () => pagination.step(-1);
 $("forward").onclick = () => pagination.step(1);
-$("progress").oninput = (e) => go(Number(e.target.value));
 for (const name of ["contents", "saved", "noted"]) $(name).onclick = () => tab(name);
-$("typeButton").onclick = () => $("settings").showModal();
+$("typeButton").onclick = showSettings;
 function resetZoom(frame) {
   frame.classList.remove("zoom");
   frame.querySelector(".zoomTarget").setAttribute("aria-pressed", "false");
@@ -567,12 +684,14 @@ function showJump() {
   $("jumpTitle").textContent = fromShelf ? "Open citation" : "Go to";
   $("jumpLabel").textContent = fromShelf
     ? "Paste one Noumenon citation"
-    : "Printed page, file page (#), or citation";
+    : pages[at].source
+      ? "Printed page, file page (#), percent or citation"
+      : "Location, percent or citation";
   $("pageField").value = fromShelf ? "" : pages[at].label;
   $("pageField").placeholder = fromShelf ? "JSON citation" : "e.g. 24, #30 or 50%";
   $("jumpHint").textContent = fromShelf
     ? "Logophage will check the edition and exact quote."
-    : "File page " + (at + 1) + " of " + pages.length;
+    : (pages[at].source ? "File page " : "Location ") + (at + 1) + " of " + pages.length;
   $("jumpDialog").showModal();
   $("pageField").select();
 }
@@ -598,15 +717,18 @@ $("jump").onsubmit = async (e) => {
       const index = books.findIndex((ed) => ed.id === hit.edition);
       if (index < 0) throw Error("Refresh the library and try again.");
       const previousBook = book?.id;
+      const visit = fromShelf ? shelfVisit(hit.edition) : null;
+      const saved = !fromShelf && previousBook !== hit.edition ? readingSnapshot(hit.edition) : null;
       $("jumpDialog").close();
       if (!(await readVolume(index))) return;
       if (!finder.cite(hit)) {
+        if (visit) backToShelf(visit);
         toast("This edition changed. Refresh the library.");
         return;
       }
       const origin = linkTrail.at(-1);
-      if (fromShelf) origin.library = true;
-      else if (previousBook !== hit.edition) origin.previousBook = previousBook;
+      if (visit) origin.shelf = visit;
+      else if (saved) Object.assign(origin, { previousBook, saved });
     } catch (error) {
       if (ticket === lookup) $("jumpHint").textContent = error.message;
     }
@@ -626,6 +748,7 @@ $("jump").onsubmit = async (e) => {
   $("jumpDialog").close();
   beforeJump();
   go(index);
+  vp.focus({ preventScroll: true });
 };
 document.addEventListener("keydown", (e) => {
   if (!$("library").hidden) return;
@@ -638,14 +761,22 @@ document.addEventListener("keydown", (e) => {
     }
     if (
       ((e.ctrlKey || e.metaKey) && ["f", "g"].includes(e.key.toLowerCase())) ||
-      (e.altKey && e.key === "ArrowLeft") ||
+      (e.altKey && ["ArrowLeft", "ArrowRight"].includes(e.key)) ||
       e.key === "F3"
     )
       sidebar(false);
   }
-  if (e.altKey && e.key === "ArrowLeft" && linkTrail.length) {
+  if (e.key === "Escape" && $("shelf").contains(e.target) && !mobile.matches) {
     e.preventDefault();
-    returnToLink();
+    vp.focus({ preventScroll: true });
+    return;
+  }
+  if (
+    e.altKey &&
+    ((e.key === "ArrowLeft" && linkTrail.length) || (e.key === "ArrowRight" && forwardTrail.length))
+  ) {
+    e.preventDefault();
+    travel(e.key === "ArrowRight");
     return;
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
@@ -664,6 +795,11 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.ctrlKey || e.altKey || e.metaKey || /INPUT|SELECT/.test(e.target.tagName)) return;
+  if (e.key === "Enter" && e.target === vp && !e.shiftKey && mode === "text" && finder.active()) {
+    if (!e.repeat) notebook.selectMatch();
+    e.preventDefault();
+    return;
+  }
   if (mode === "text" && ["=", "+", "-", "0"].includes(e.key)) {
     e.preventDefault();
     const control = $("font");
@@ -712,10 +848,19 @@ async function start() {
     settings.browser = "default";
   });
   sidebar(!mobile.matches && load("sidebar", true));
-  await loadLibrary();
+  // Measure text anchors and page columns after the local fonts arrive.
+  await Promise.all([
+    loadLibrary(),
+    Promise.allSettled([
+      document.fonts.load('500 14px "Geist UI"'),
+      document.fonts.load('21px "Logophage Serif"'),
+      document.fonts.load('italic 21px "Logophage Serif"'),
+    ]),
+  ]);
   setInterval(() => fetch("/alive").catch(() => {}), 60000);
   if (!books.length) {
     showLibrary(true);
+    $("chooseFirst").focus({ preventScroll: true });
     return;
   }
   const preferred = load("book", "");
@@ -723,7 +868,9 @@ async function start() {
   if ((index < 0 && books.length > 1) || load("inLibrary", false)) showLibrary(true);
   else
     await openBook(Math.max(0, index)).catch((error) => {
-      showLibrary(true);
+      // A transient error (including an interrupted reload) isn't a request
+      // to switch the next launch from the book to the library.
+      showLibrary(true, { remember: false });
       toast(error.message);
     });
 }

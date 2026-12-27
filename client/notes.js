@@ -70,6 +70,7 @@ const notebook = (() => {
   let data,
     draft,
     selection,
+    keyboardRange,
     writing = false;
   const dialog = $("noteDialog"),
     menu = $("selection");
@@ -112,16 +113,14 @@ const notebook = (() => {
         const prefix = c.prefix || "";
         const start = text.indexOf(prefix + c.quote + (c.suffix || "")) + prefix.length;
         if (!grouped.has(c.block)) grouped.set(c.block, []);
-        grouped
-          .get(c.block)
-          .push({
-            role: "highlight",
-            id: note.id,
-            color: note.color,
-            text: note.text,
-            start,
-            end: start + c.quote.length,
-          });
+        grouped.get(c.block).push({
+          role: "highlight",
+          id: note.id,
+          color: note.color,
+          text: note.text,
+          start,
+          end: start + c.quote.length,
+        });
       }
     if (data) {
       book.hasNotes = !!data.notes.length;
@@ -169,12 +168,15 @@ const notebook = (() => {
       panel.append(row);
     }
   }
-  function visit(note) {
+  function visit(note, blockId = note.citations[0].block) {
     if (mobile.matches) sidebar(false);
-    const block = blockIndex.get(note.citations[0].block);
+    const block = blockIndex.get(blockId);
     beforeJump();
     setMode("text", block.page);
-    const target = paper.querySelector('[data-note="' + note.id + '"]');
+    const target = paper.querySelector(
+      '[data-block="' + CSS.escape(blockId) + '"] [data-note="' + note.id + '"]'
+    );
+    vp.focus({ preventScroll: true });
     if (!target) return;
     revealPassage(target);
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
@@ -214,7 +216,9 @@ const notebook = (() => {
       });
       const value = await result.json();
       if (!result.ok) throw Error(value.message || "Check that your library is writable.");
-      if (edition !== book) return;
+      // A quick highlight can finish saving after switching books.
+      updateAnnotation(edition.id, !!value.notes.length);
+      if (edition.id !== book?.id) return;
       index(value);
       getSelection().removeAllRanges();
       repaint();
@@ -246,8 +250,27 @@ const notebook = (() => {
       item.replaceChildren(...(active ? [icon("check")] : []));
     }
   }
+  let initialDraft;
+  dialog.addEventListener("cancel", (event) => {
+    if (!initialDraft || (initialDraft.text === $("noteText").value && initialDraft.color === draft.color))
+      return;
+    event.preventDefault();
+    if (!$("discardNote").hidden) return $("keepDraft").click();
+    $("discardNote").hidden = false;
+    $("keepDraft").focus();
+  });
+  $("keepDraft").onclick = () => {
+    $("discardNote").hidden = true;
+    $("noteText").focus();
+  };
+  $("discardDraft").onclick = () => dialog.close();
+  dialog.addEventListener("close", () => {
+    if ($("library").hidden && !document.querySelector("dialog[open]")) vp.focus({ preventScroll: true });
+  });
   function edit(note) {
     draft = { ...note };
+    initialDraft = { text: note.text, color: note.color };
+    $("discardNote").hidden = true;
     $("noteQuote").textContent = quoteOf(note);
     $("noteText").value = note.text;
     $("noteError").hidden = true;
@@ -256,7 +279,7 @@ const notebook = (() => {
     $("removeNote").hidden = !existing;
     $("removeNote").textContent = "Remove";
     paintChoice();
-    menu.hidden = true;
+    hideSelection();
     showDialog(dialog);
     $("noteText").focus();
   }
@@ -274,6 +297,13 @@ const notebook = (() => {
     persist([...updated, draft], "Saved to Notes");
   };
   dialog.onkeydown = (event) => {
+    if (event.isComposing) return;
+    // Some browsers make a second native cancel non-cancelable.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (!event.repeat) dialog.querySelector("header button").click();
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
       $("saveNote").click();
@@ -328,8 +358,16 @@ const notebook = (() => {
       Math.max(6, Math.min(innerWidth - menu.offsetWidth - 6, r.left + (r.width - menu.offsetWidth) / 2)) +
       "px";
   }
-  function onSelection() {
+  function hideSelection() {
+    if (menu.contains(document.activeElement)) vp.focus({ preventScroll: true });
     menu.hidden = true;
+  }
+  function onSelection(event) {
+    // An input can dispatch its own bubbling selectionchange after Find closes.
+    if (event.target !== document) return;
+    const match = keyboardRange;
+    keyboardRange = null;
+    hideSelection();
     selection = null;
     const selected = getSelection();
     if (
@@ -351,9 +389,14 @@ const notebook = (() => {
       : "Send this exact phrase to Google";
     $("copy").hidden = !citations.length;
     $("copy").lastChild.textContent = citations.length > 1 ? "Copy citations" : "Copy citation";
-    $("highlight").hidden = $("addNote").hidden = !data || !citations.length;
+    $("highlightChoices").hidden = $("addNote").hidden = !data || !citations.length;
     menu.hidden = false;
     position(range);
+    if (range === match) {
+      Array.from(menu.querySelectorAll("button:enabled"))
+        .find((item) => item.offsetWidth)
+        ?.focus({ preventScroll: true });
+    }
   }
   function selectedNote() {
     const citations = selection.citations;
@@ -370,15 +413,23 @@ const notebook = (() => {
     ).join("");
     return { id, color: load("highlightColor", "gold"), text: "", citations };
   }
-  $("highlight").onclick = () => {
+  $("highlightChoices").onclick = (event) => {
+    const button = event.target.closest("[data-color]");
+    if (!button || !selection) return;
     const note = selectedNote();
     if (data.notes.includes(note)) {
       edit(note);
       return;
     }
+    note.color = button.dataset.color;
+    save("highlightColor", note.color);
     persist([...data.notes, note], "Highlighted · See Notes");
   };
   $("addNote").onclick = () => edit(selectedNote());
+  $("copyText").onclick = async () => {
+    await copyReading(selection.text, "Text copied");
+    getSelection().removeAllRanges();
+  };
   $("copy").onclick = async () => {
     await copyReading(jsonLines(selection.citations), "Citation copied");
     getSelection().removeAllRanges();
@@ -392,26 +443,84 @@ const notebook = (() => {
         body: JSON.stringify({ browser: settings.browser, text: selection.text }),
       });
       if (!response.ok) throw Error();
-      menu.hidden = true;
+      hideSelection();
     } catch {
       toast("Could not open the browser. Check Reading settings.");
     }
   };
+  // One search match can span several styled runs. Hand the whole match to
+  // the same actions that a pointer selection uses, including exact citation.
+  function selectMatch() {
+    const marks = paper.querySelectorAll("mark.current");
+    if (!marks.length) return;
+    const range = document.createRange();
+    range.setStartBefore(marks[0]);
+    range.setEndAfter(marks[marks.length - 1]);
+    const area = vp.getBoundingClientRect();
+    const r = range.getBoundingClientRect();
+    if (r.bottom <= area.top || r.top >= area.bottom || r.right <= area.left || r.left >= area.right)
+      return;
+    const selected = getSelection();
+    keyboardRange = range;
+    selected.removeAllRanges();
+    selected.addRange(range);
+  }
   document.addEventListener("selectionchange", onSelection);
   vp.addEventListener(
     "scroll",
     () => {
-      menu.hidden = true;
+      hideSelection();
     },
     { passive: true }
   );
+  new ResizeObserver(() => {
+    if (menu.hidden) return;
+    const selected = getSelection();
+    if (selected.isCollapsed || !selected.rangeCount) hideSelection();
+    else position(selected.getRangeAt(0));
+  }).observe(vp);
   menu.onmousedown = (event) => event.preventDefault();
+  // Tab reaches the actions before any link farther down the chapter.
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (menu.hidden || !selection || document.querySelector("dialog[open]")) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        getSelection().removeAllRanges();
+        hideSelection();
+        vp.focus({ preventScroll: true });
+      } else if (event.key === "Tab") {
+        const actions = Array.from(menu.querySelectorAll("button:enabled")).filter((b) => b.offsetWidth);
+        const index = actions.indexOf(document.activeElement);
+        event.preventDefault();
+        const next =
+          index < 0 ? actions.at(event.shiftKey ? -1 : 0) : actions[index + (event.shiftKey ? -1 : 1)];
+        if (next) next.focus({ preventScroll: true });
+        else {
+          hideSelection();
+          vp.focus({ preventScroll: true });
+        }
+      }
+    },
+    true
+  );
   return {
+    selectMatch,
     load: (value) => {
       $("noteSearch").value = "";
       color = "";
       index(value);
     },
     spans: (id) => grouped.get(id) || [],
+    version: () => data?.version,
+    busy: () => writing || dialog.open,
+    visitId: (id, version, blockId) => {
+      const note = data?.notes.find((item) => item.id === id);
+      if (!note || data.version !== version) return false;
+      if (blockId && !note.citations.some((c) => c.block === blockId)) return false;
+      visit(note, blockId);
+      return true;
+    },
   };
 })();

@@ -1,7 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const icons = {
-  books: "M4 4v16m4-16v16m4-16v16m3-15 5 14",
+  books: "M3 4h4v16H3zM10 4h3v16h-3zM16 5l3-1 3 15-3 1z",
   folder: "M3 6q0-1 1-1h6l2 2h8q1 0 1 1v10q0 1-1 1H4q-1 0-1-1Z",
   star: "m12 3 2.8 5.7 6.2 1-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.7l6.2-1Z",
   ring: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12l2.8 2.8L16 9.6",
@@ -9,7 +9,7 @@ const icons = {
   settings:
     "m10 3-.6 2a7 7 0 0 0-2.3 1.4l-2-.4L3 9.5l1.5 1.6v2L3 14.5 5.1 18l2-.4q1 1 2.3 1.4l.6 2h4l.6-2q1.4-.4 2.3-1.4l2 .4 2.1-3.5-1.5-1.5v-2L21 9.5 18.9 6l-2 .4q-1-1-2.3-1.4L14 3ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   jacket: "M6 3h13v15H6a2 2 0 0 0 0 4h13M4 20V5q0-2 2-2M9 7h6m-6 3h4",
-  marker: "M4 19h6l10-10-6-6L4 13v6Zm3-9 6 6M3 21h18",
+  marker: "m11 17 9-9a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0l-9 9 4 4Zm-4-4-4 6h6l2-2M3 21h18",
   note: "M4 4h16v12l-5 5H4zM15 21v-5h5M8 9h8M8 13h4",
   edit: "m5 15 11-11 4 4L9 19l-5 1zM14 6l4 4",
   plus: "M5 12h14M12 5v14",
@@ -22,7 +22,8 @@ const icons = {
   check: "m4 12 5 5L20 6",
   panel: "M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z M9 4v16",
   split: "M3 4h18v16H3zM12 4v16M6 9h3M6 12h3M6 15h2",
-  filters: "M4 6h3m4 0h9M4 12h10m4 0h2M4 18h5m4 0h7M7 4v4h4V4ZM14 10v4h4v-4ZM9 16v4h4v-4Z",
+  filters:
+    "M3 7h9m5 0h4M3 17h4m5 0h9M17 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0ZM12 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z",
   sort: "M6 4v16m-3-3 3 3 3-3M11 6h10m-10 5h7m-7 5h4",
   info: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5M12 8h.01",
   more: "M4 12h1m6.5 0h1m6.5 0h1",
@@ -36,7 +37,7 @@ const icons = {
   search: "M18 10.6a7.4 7.4 0 1 1-14.8 0 7.4 7.4 0 0 1 14.8 0ZM16 16l5 5",
   pin: "M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4.4L6 21Z",
   focus: "M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4",
-  link: "M9 14l6-6M8 9l3-3a5 5 0 1 1 7 7l-3 3M9 8l-3 3a5 5 0 1 0 7 7l3-3",
+  link: "m9 15 6-6M12 6l2-2a4.25 4.25 0 0 1 6 6l-3 3m-5 5-2 2a4.25 4.25 0 0 1-6-6l3-3",
 };
 function icon(name) {
   return lineDrawing(icons[name]);
@@ -49,7 +50,7 @@ function lineDrawing(lines) {
     viewBox: "0 0 24 24",
     fill: "none",
     stroke: "currentColor",
-    "stroke-width": "1.7",
+    "stroke-width": "1.75",
     "stroke-linejoin": "round",
     "stroke-linecap": "round",
     "aria-hidden": "true",
@@ -71,20 +72,64 @@ function button(label, click) {
   b.onclick = click;
   return b;
 }
+// Only automatic updates may fall back to this window. An explicit Save
+// (bookmarks, collections or shelf details) must report a failed write.
+const unsaved = new Map();
 function load(key, fallback) {
   try {
-    return JSON.parse(localStorage.getItem("nou:" + key)) ?? fallback;
+    return JSON.parse(unsaved.get(key) ?? localStorage.getItem("nou:" + key)) ?? fallback;
   } catch {
     return fallback;
   }
 }
-function save(key, value) {
+function updateProfileWarning() {
+  const warning = $("profileWarning");
+  const hidden = unsaved.size === 0;
+  if (warning.hidden === hidden) return;
+  warning.hidden = hidden;
+  for (const id of ["libraryType", "typeButton"]) {
+    if (hidden) $(id).removeAttribute("aria-describedby");
+    else $(id).setAttribute("aria-describedby", warning.id);
+  }
+  if (!hidden)
+    requestAnimationFrame(() => {
+      if (!warning.hidden) toast(warning.textContent.trim());
+    });
+}
+function commitProfile(...entries) {
+  const previous = [];
   try {
-    localStorage.setItem("nou:" + key, JSON.stringify(value));
-    return true;
+    for (const [key, value] of entries) {
+      const name = "nou:" + key;
+      const old = entries.length > 1 ? localStorage.getItem(name) : null;
+      localStorage.setItem(name, JSON.stringify(value));
+      if (entries.length > 1) previous.push([key, old]);
+    }
   } catch {
+    // The bookmark index and its text anchors share one logical edit.
+    for (const [key, old] of previous) {
+      const name = "nou:" + key;
+      try {
+        if (old === null) localStorage.removeItem(name);
+        else localStorage.setItem(name, old);
+      } catch {
+        // Storage can be revoked while the window is open.
+        unsaved.set(key, old ?? "null");
+        updateProfileWarning();
+      }
+    }
     return false;
   }
+  if (unsaved.size) {
+    for (const [key] of entries) unsaved.delete(key);
+    updateProfileWarning();
+  }
+  return true;
+}
+function save(key, value) {
+  if (commitProfile([key, value])) return;
+  unsaved.set(key, JSON.stringify(value));
+  updateProfileWarning();
 }
 let toastTimer;
 function toast(message) {
@@ -96,6 +141,74 @@ function toast(message) {
   }, 2400);
 }
 const mobile = matchMedia("(max-width:900px)");
+// Use one measured preference in both views. The narrow drawer is sized
+// by the window and never overwrites the desktop width.
+function railDividers() {
+  const root = document.documentElement;
+  const min = 248;
+  const max = () => Math.min(380, Math.round(innerWidth * 0.34));
+  let saved = load("sidebarWidth", 0);
+  function set(width, persist = false) {
+    const value = width ? Math.round(Math.min(max(), Math.max(min, width))) : 0;
+    if (value) root.style.setProperty("--sidebar-width", value + "px");
+    else root.style.removeProperty("--sidebar-width");
+    if (persist) {
+      saved = value;
+      save("sidebarWidth", value);
+    }
+  }
+  if (Number.isFinite(saved) && saved > 0) root.style.setProperty("--sidebar-width", saved + "px");
+  for (const rail of document.querySelectorAll(".rail")) {
+    const grip = el("div", "divider");
+    grip.tabIndex = 0;
+    grip.title = "Resize sidebar · Double-click to reset";
+    grip.setAttribute("role", "separator");
+    grip.setAttribute("aria-label", rail.getAttribute("aria-label"));
+    grip.setAttribute("aria-controls", rail.id);
+    grip.setAttribute("aria-orientation", "vertical");
+    grip.setAttribute("aria-valuemin", min);
+    rail.append(grip);
+    const measurements = new ResizeObserver(() => {
+      if (!rail.clientWidth || mobile.matches) return;
+      grip.setAttribute("aria-valuemax", max());
+      grip.setAttribute("aria-valuenow", rail.offsetWidth);
+      grip.setAttribute("aria-valuetext", rail.offsetWidth + " pixels");
+    });
+    measurements.observe(rail);
+    measurements.observe(root);
+    let start;
+    grip.onpointerdown = (e) => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      start = rail.offsetWidth - e.clientX;
+    };
+    grip.onpointermove = (e) => {
+      if (grip.hasPointerCapture(e.pointerId)) set(e.clientX + start);
+    };
+    grip.onpointerup = (e) => {
+      if (grip.hasPointerCapture(e.pointerId)) set(e.clientX + start, true);
+    };
+    grip.onpointercancel = () => set(saved);
+    grip.ondblclick = () => set(0, true);
+    grip.onkeydown = (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const step = event.shiftKey ? 32 : 8;
+      const target = {
+        ArrowLeft: rail.offsetWidth - step,
+        ArrowRight: rail.offsetWidth + step,
+        Home: min,
+        End: max(),
+        Enter: 0,
+      }[event.key];
+      if (typeof target !== "number") return;
+      event.preventDefault();
+      set(target, true);
+    };
+  }
+}
+railDividers();
+
 const vp = $("viewport"),
   paper = $("paper");
 const authors = (credits) =>
@@ -106,16 +219,29 @@ const authors = (credits) =>
 const editionKey = (ed) => "@" + encodeURIComponent(ed.id);
 const imageURL = (key, ed = book) => "/book/" + editionKey(ed) + "/" + encodeURIComponent(key);
 const pressed = (id, yes) => $(id).setAttribute("aria-pressed", String(yes));
-const settings = load("settings", { face: "serif", font: 21, leading: 1.65, width: 680, theme: "paper" });
+const defaultType = {
+  face: "serif",
+  font: 21,
+  leading: 1.65,
+  width: 680,
+  flow: "scroll",
+  justify: false,
+  indent: false,
+  hyphens: false,
+};
+const settings = { ...defaultType, theme: "paper", ...load("settings", {}) };
 const palettes = {
-  paper: ["#faf8f2", "#242620", "#225648", "#142724"],
-  light: ["#ffffff", "#202523", "#225648", "#142724"],
-  night: ["#17211f", "#e2e1d8", "#a4cfbd", "#0e1917"],
+  paper: ["#fdfbf6", "#22212a", "#5b47d6", "#f3f4f9"],
+  light: ["#ffffff", "#181e29", "#2659ba", "#f0f4f9"],
+  night: ["#121522", "#e5e7f3", "#b2a4ff", "#191d2c"],
   material: ["#121212", "#e6e1e5", "#bb86fc", "#1e1e1e"],
 };
 settings.colors ||= {};
 settings.browser ||= "default";
-settings.flow ||= "scroll";
+$("resetType").onclick = () => {
+  Object.assign(settings, defaultType);
+  settingsApply();
+};
 const paragraphOptions = ["justify", "indent", "hyphens"];
 for (const id of paragraphOptions)
   $(id).onclick = () => {
@@ -133,57 +259,53 @@ function luminance(hex) {
   const [r, g, b] = channels.map((c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
+function colorContrast(one, two) {
+  const [a, b] = [luminance(one), luminance(two)].sort((x, y) => x - y);
+  return (b + 0.05) / (a + 0.05);
+}
 function foreground(background) {
-  return luminance(background) > 0.18 ? "#16201e" : "#f6f1df";
+  for (const color of ["#171927", "#ffffff"]) if (colorContrast(background, color) >= 4.5) return color;
+  return "#000000";
 }
 function applyColors() {
   const root = document.documentElement;
-  const chosen = settings.colors[settings.theme] || palettes[settings.theme];
+  const custom = settings.colors[settings.theme];
+  const chosen = custom || palettes[settings.theme];
   const [page, ink, accent, rail] = chosen;
-  const custom = !!settings.colors[settings.theme] || settings.theme === "material";
-  const props = { page, ink, active: accent, rail };
-  const mix = (a, n, b) => "color-mix(in srgb, " + a + " " + n + "%, " + b + ")";
-  if (custom) {
-    const font = foreground(rail);
-    Object.assign(props, {
-      muted: mix(ink, 70, page),
-      rule: mix(ink, 17, page),
-      soft: mix(ink, 8, page),
-      accent,
-      "rail-ink": font,
-      "nav-ink": mix(font, 86, rail),
-      hint: mix(font, 71, rail),
-      line: mix(font, 15, rail),
-      gold: mix(font, 64, accent),
-    });
-  }
-  for (const key of [
-    "page",
-    "ink",
-    "active",
-    "rail",
-    "muted",
-    "rule",
-    "soft",
-    "accent",
-    "rail-ink",
-    "nav-ink",
-    "hint",
-    "line",
-    "gold",
-  ])
-    root.style.setProperty("--" + key, props[key] || "");
+  // Custom text belongs to the book. Keep the controls readable even
+  // when the user chooses identical foreground and background colors.
+  const surface = settings.theme === "paper" && page === palettes.paper[0] ? "#ffffff" : page;
+  const railInk = foreground(rail);
+  const ratio = colorContrast(page, ink);
+  const uiInk = ratio >= 4.5 && colorContrast(surface, ink) >= 4.5 ? ink : foreground(surface);
+  const active =
+    colorContrast(page, accent) >= 4.5 && colorContrast(surface, accent) >= 4.5 ? accent : uiInk;
+  const props = {
+    page,
+    ink: uiInk,
+    "reader-ink": ink,
+    active,
+    rail,
+    surface,
+    "on-active": foreground(active),
+    "rail-ink": railInk,
+    "rail-active": colorContrast(rail, accent) >= 4.5 ? accent : railInk,
+    "muted-weight": colorContrast(surface, uiInk) < 8 ? "100%" : "70%",
+    "hint-weight": colorContrast(rail, railInk) < 8 ? "100%" : "68%",
+  };
+  for (const [key, value] of Object.entries(props)) root.style.setProperty("--" + key, value);
   root.style.colorScheme = luminance(page) < 0.18 ? "dark" : "light";
   for (const [index, id] of swatches.entries()) $(id).value = chosen[index];
+  $("resetTheme").disabled = !custom;
   for (const button of $("themes").children) {
     const name = button.dataset.theme,
       preview = settings.colors[name] || palettes[name];
     button.style.setProperty("--sample-page", preview[0]);
     button.style.setProperty("--sample-ink", preview[1]);
+
     button.setAttribute("aria-pressed", name === settings.theme);
   }
-  const [a, b] = [luminance(page), luminance(ink)].sort((x, y) => x - y);
-  const ratio = (b + 0.05) / (a + 0.05);
+  $("contrast").classList.toggle("low", ratio < 4.5);
   $("contrast").textContent = (ratio < 4.5 ? "Low contrast · " : "Contrast · ") + ratio.toFixed(1) + "∶1";
 }
 for (const id of swatches)
@@ -196,14 +318,27 @@ $("resetTheme").onclick = () => {
   settingsApply();
 };
 const baseFaces = {
-  serif: ["Serif", "var(--serif)"],
-  sans: ["Sans serif", "var(--sans)"],
+  serif: ["Literata", "var(--serif)"],
+  sans: ["Geist", "var(--sans)"],
   mono: ["Monospace", "Consolas,monospace"],
 };
 function faceInfo(name) {
   return Object.hasOwn(baseFaces, name) ? baseFaces[name] : [name, JSON.stringify(name) + ",var(--serif)"];
 }
-let systemFonts = [];
+let systemFonts = [],
+  fontRequest;
+async function loadFonts() {
+  if (!fontRequest) {
+    fontRequest = getJSON("/fonts")
+      .then((list) => {
+        systemFonts = list;
+      })
+      .catch(() => {
+        fontRequest = null;
+      });
+  }
+  await fontRequest;
+}
 function renderFonts() {
   const q = $("fontSearch").value.trim().toLowerCase();
   const fragment = document.createDocumentFragment();
@@ -228,17 +363,47 @@ $("face").onclick = async () => {
   $("fontSearch").value = "";
   $("fontDialog").showModal();
   $("fontSearch").focus();
-  if (!systemFonts.length) {
-    try {
-      systemFonts = await (await fetch("/fonts")).json();
-    } catch {
-      systemFonts = [];
-    }
-  }
+  // An empty query can show the built-ins while the system font list arrives.
   renderFonts();
+  if (!systemFonts.length) {
+    await loadFonts();
+    if (!$("fontDialog").open) return;
+    renderFonts();
+  }
   $("fontList").querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "center" });
 };
+$("fontLicenses").onclick = async () => {
+  const text = $("licenseText");
+  showDialog($("licenseDialog"));
+  text.scrollTop = 0;
+  try {
+    const result = await fetch("/fonts/licenses");
+    if (!result.ok) throw Error();
+    text.textContent = await result.text();
+  } catch {
+    text.textContent = "Could not load font licenses. Try again.";
+  }
+};
 $("fontSearch").oninput = renderFonts;
+$("fontDialog").onkeydown = (event) => {
+  if (event.isComposing) return;
+  const input = $("fontSearch"),
+    list = $("fontList");
+  if (event.target === input && event.key === "Enter") {
+    event.preventDefault();
+    list.querySelector("button")?.click();
+    return;
+  }
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const direction = event.key === "ArrowDown";
+    if (event.target === input && direction) list.querySelector("button")?.focus();
+    else if (list.contains(event.target)) {
+      if (direction) event.target.nextElementSibling?.focus();
+      else (event.target.previousElementSibling || input).focus();
+    } else return;
+    event.preventDefault();
+  }
+};
 
 async function getJSON(url) {
   const result = await fetch(url);
@@ -249,15 +414,28 @@ function showDialog(dialog) {
   if (!dialog.open) dialog.showModal();
 }
 for (const dialog of document.querySelectorAll("dialog")) {
-  dialog.querySelector("header button").onclick = () => dialog.close();
+  const dismiss = () => {
+    if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+  };
+  dialog.querySelector("header button").onclick = dismiss;
   dialog.addEventListener("click", (e) => {
     if (e.target !== dialog) return;
     const r = dialog.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
-      dialog.close();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dismiss();
   });
 }
 
+// The drawer changes the text measure. Reflow before the next key event,
+// including when Escape is immediately followed by a page turn.
+function showSettings() {
+  loadFonts();
+  keepPlace(() => showDialog($("settings")));
+}
+$("settings").addEventListener("cancel", (event) => {
+  event.preventDefault();
+  keepPlace(() => $("settings").close());
+  if ($("library").hidden) vp.focus({ preventScroll: true });
+});
 function settingsApply() {
   keepPlace(applyTypography);
 }
@@ -279,6 +457,7 @@ function applyTypography() {
     const control = $(k);
     root.style.setProperty("--" + k, value);
     control.value = settings[k];
+    control.setAttribute("aria-valuetext", value);
     $(k + "Value").value = value;
     const amount = (100 * (control.value - control.min)) / (control.max - control.min);
     control.style.setProperty("--fill", amount + "%");

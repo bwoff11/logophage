@@ -100,7 +100,8 @@ const bookmarks = (() => {
     }
     active = null;
   }
-  pin.onclick = () => {
+  pin.onclick = (event) => {
+    if (event.detail) vp.focus({ preventScroll: true });
     const point = locationNow();
     const marked = current(point);
     const group = groups.get(at) || [];
@@ -112,7 +113,7 @@ const bookmarks = (() => {
     const spots = {};
     for (const [index, [first, ...others]] of updated)
       spots[index] = others.length ? { ...first, others } : first;
-    if (!save(book.id + ":spots", spots) || !save(book.id + ":bookmarks", [...updated.keys()])) {
+    if (!commitProfile([book.id + ":spots", spots], [book.id + ":bookmarks", [...updated.keys()]])) {
       toast("Could not save bookmarks in this reader profile.");
       return;
     }

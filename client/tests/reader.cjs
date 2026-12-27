@@ -9,7 +9,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
-const { chromium } = require("playwright");
+const { chromium, firefox } = require("playwright");
+const useFirefox = process.env.TEST_BROWSER === "firefox";
 
 const repo = path.resolve(__dirname, "../..");
 const exe = process.platform === "win32" ? "logophage.exe" : "logophage";
@@ -75,6 +76,39 @@ function fixtures(dir, multiple) {
     .split("\n")
     .map((line) => JSON.parse(line))
     .filter((row) => row.type === "asset" || row.type === "data");
+  if (multiple === "linked") {
+    const first = rows[2];
+    first.text = "Chapter Page";
+    rows.splice(
+      3,
+      0,
+      {
+        ...first,
+        id: "entryA",
+        text: "One. The crossing . . . . . 2",
+        marks: [{ role: "link", quote: "2", to: "s2" }],
+      },
+      {
+        ...first,
+        id: "entryB",
+        text: "Two. The island 4",
+        marks: [{ role: "link", quote: "4", to: "s4" }],
+      },
+      { ...first, id: "plain", text: "Three. The boat . . . . . 5" }
+    );
+    multiple = false;
+  }
+  if (multiple === "opening") {
+    rows[1].role = "cover";
+    Object.assign(rows[3], { role: "front-matter", title: "Publisher information" });
+    rows[5].role = "chapter";
+    rows[7].role = "contents";
+    multiple = false;
+  }
+  if (multiple === "replica") {
+    Object.assign(rows[2], { role: "figure", asset: "plate", size: "full", alt: "First page" });
+    multiple = false;
+  }
   if (multiple === "note") {
     rows.splice(3, 0, {
       type: "note",
@@ -139,11 +173,13 @@ async function session(t, multiple) {
   await new Promise((resolve) => socket.close(resolve));
   app = spawn(copy, ["--serve", String(port)], { cwd: dir, windowsHide: true, stdio: "ignore" });
   await once(app, "spawn");
-  browser = await chromium.launch(
-    process.env.CHROME_PATH
-      ? { executablePath: process.env.CHROME_PATH, headless: true }
-      : { channel: "chrome", headless: true }
-  );
+  browser = useFirefox
+    ? await firefox.launch()
+    : await chromium.launch(
+        process.env.CHROME_PATH
+          ? { executablePath: process.env.CHROME_PATH, headless: true }
+          : { channel: "chrome", headless: true }
+      );
   const context = await browser.newContext({
     serviceWorkers: "block",
     viewport: { width: 1280, height: 820 },
@@ -462,6 +498,12 @@ test("dropping a book streams multiple chunks and a cancelled batch leaves no ed
   await page.getByRole("heading", { name: "Import results" }).waitFor();
   assert.equal(await $("#importStatus").textContent(), "1 added", await $("#queue").innerText());
   assert.ok(fs.statSync(path.join(dir, "books/Many pages.nou")).size > 1048576);
+  await page.getByRole("button", { name: /Review conversion of Many pages/i }).click();
+  await $("#conversionReview[open] li").first().waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /Open Many pages/i }).click();
+  await $("#paper .block").first().waitFor();
+  assert.equal(await $("dialog[open]").count(), 0);
   assert.deepEqual(errors, []);
 });
 
@@ -470,7 +512,20 @@ test("a private notebook retains exact repeated and multi-block citations across
   const edition = path.join(dir, "books/crossing.nou");
   const notePath = edition + ".notes.jsonl";
   const original = fs.readFileSync(edition);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  if (useFirefox) {
+    // Playwright cannot grant background clipboard reads in Firefox.
+    await page.addInitScript(() => {
+      let text = "";
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async (value) => {
+            text = value;
+          },
+          readText: async () => text,
+        },
+      });
+    });
+  } else await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await $('.volume[title="Last Crossing"]').click();
   await $('span[data-block="b2"] em').waitFor();
   await selectText($('span[data-block="b2"] em'), "Stay");
@@ -698,3 +753,9 @@ test("typing during a slow notebook save preserves the new draft", async (t) => 
 require("./listen.cjs")(test, session);
 
 require("./experience.cjs")(test, session);
+
+require("./skim.cjs")(test, session);
+require("./notebook.cjs")(test, session);
+
+require("./interface.cjs")(test, session, selectText);
+require("./preview.cjs")(test, session, selectText);

@@ -38,10 +38,10 @@ const shelves = (() => {
     members = new Set(list?.ids);
     railOpen(false);
     $("librarySearch").value = "";
-    $("filterStatus").value = status;
+    $("scope").value = status === "annotated" ? "notes" : "titles";
+    $("filterStatus").value = status === "annotated" ? "" : status;
     $("filterScans").value = $("filterAuthor").value = "";
-    $("library").scrollTop = 0;
-    arrangeLibrary();
+    updateShelf();
   }
   function qualifies(card, value) {
     if (!value) return true;
@@ -52,9 +52,11 @@ const shelves = (() => {
   function accepts(card, status) {
     return qualifies(card, status) && (!selected || members.has(card.edition.id));
   }
+  let renderedBooks;
   function update() {
     const status = $("filterStatus").value;
-    const active = quick.find((node) => node.dataset.shelf === status);
+    const scope = $("scope").value === "notes" ? "annotated" : status;
+    const active = quick.find((node) => node.dataset.shelf === scope);
     $("shelfName").textContent =
       selected?.name ||
       active?.dataset.label ||
@@ -63,13 +65,21 @@ const shelves = (() => {
     $("manageCollection").hidden = !selected;
     for (const item of quick) {
       item.setAttribute("aria-current", String(!selected && item === active));
-      item.lastElementChild.textContent = countBy((c) => qualifies(c, item.dataset.shelf));
+      const category = item.dataset.shelf;
+      const count = String(countBy((c) => qualifies(c, category)));
+      if (item.lastElementChild.textContent !== count) item.lastElementChild.textContent = count;
     }
+    // Leave the focused collection in the DOM while the shelf changes.
+    if (renderedBooks !== books) renderCollections();
+    for (const [i, group] of lists.entries())
+      $("collections").children[i].setAttribute("aria-current", String(group === selected));
+  }
+  function renderCollections() {
+    renderedBooks = books;
     const rows = document.createDocumentFragment();
     for (const group of lists) {
       const row = button("", () => select(group));
       const ids = new Set(group.ids);
-      row.setAttribute("aria-current", String(group === selected));
       row.append(
         icon("folder"),
         el("span", "", group.name),
@@ -90,6 +100,53 @@ const shelves = (() => {
     }
     $("collections").replaceChildren(rows);
   }
+  // Editing a collection is a draft. Filtering or cancelling never changes membership.
+  let chosen, choiceRows;
+  function renderChoices() {
+    choiceRows = [];
+    const fragment = document.createDocumentFragment();
+    for (const card of shelfCards) {
+      const ed = card.edition;
+      const row = el("label");
+      const input = el("input");
+      input.type = "checkbox";
+      input.value = ed.id;
+      input.checked = chosen.has(ed.id);
+      const label = el("span", "", ed.title);
+      if (card.author) label.append(el("small", "", card.author));
+      row.append(input, binding(ed), label);
+      fragment.append(row);
+      choiceRows.push({ row, search: card.search });
+    }
+    const empty = el("p", "", "No matching titles.");
+    empty.hidden = true;
+    fragment.append(empty);
+    $("membershipList").replaceChildren(fragment);
+    $("membershipList").scrollTop = 0;
+    updateCount();
+  }
+  function updateCount() {
+    $("membershipCount").textContent = chosen.size + " selected";
+  }
+  $("membershipList").onchange = ({ target }) => {
+    if (target.checked) chosen.add(target.value);
+    else chosen.delete(target.value);
+    updateCount();
+  };
+  $("membershipFilter").oninput = () => {
+    const term = normalizeTitle($("membershipFilter").value.trim());
+    let count = 0;
+    for (const { row, search } of choiceRows) {
+      row.hidden = !search.includes(term);
+      if (!row.hidden) count++;
+    }
+    $("membershipList").lastElementChild.hidden = !!count;
+    $("membershipList").scrollTop = 0;
+  };
+  dialog.addEventListener("close", () => {
+    $("membershipList").replaceChildren();
+    chosen = choiceRows = null;
+  });
   function edit(group = null, book = null) {
     editing = group;
     edition = book;
@@ -99,6 +156,12 @@ const shelves = (() => {
         ? "Add to collections"
         : "New collection";
     choices.replaceChildren();
+    chosen = new Set(editing?.ids);
+    $("membership").hidden = !!edition || !shelfCards.length;
+    if (!$("membership").hidden) {
+      $("membershipFilter").value = "";
+      renderChoices();
+    }
     if (edition) {
       choices.append(el("p", "", edition.title));
       for (const list of lists) {
@@ -125,16 +188,22 @@ const shelves = (() => {
     $("collectionError").hidden = false;
   }
   function commit(next, selectedIndex) {
-    if (!save("collections", next)) {
+    if (!commitProfile(["collections", next])) {
       error("Could not save to this reader profile.");
       return;
     }
     lists.splice(0, lists.length, ...next);
+    renderedBooks = null;
     selected = lists[selectedIndex] || null;
     members = new Set(selected?.ids);
     dialog.close();
-    if (!edition) select(selected);
-    else arrangeLibrary();
+    if (!edition) {
+      select(selected);
+      if (!small.matches) rail.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
+    } else {
+      arrangeLibrary();
+      focusVolume(edition.id);
+    }
   }
   $("collectionForm").onsubmit = (event) => {
     event.preventDefault();
@@ -149,14 +218,14 @@ const shelves = (() => {
     }
     const checks = choices.querySelectorAll("input");
     const next = lists.map((group, i) => {
-      if (group === editing) return { ...group, name };
+      if (group === editing) return { ...group, name, ids: [...chosen] };
       if (!edition) return group;
       const ids = new Set(group.ids);
       if (checks[i].checked) ids.add(edition.id);
       else ids.delete(edition.id);
       return { ...group, ids: [...ids] };
     });
-    if (!editing && name) next.push({ name, ids: edition ? [edition.id] : [] });
+    if (!editing && name) next.push({ name, ids: edition ? [edition.id] : [...chosen] });
     commit(next, editing ? lists.indexOf(editing) : edition ? lists.indexOf(selected) : next.length - 1);
   };
   $("collectionDelete").onclick = () => {
@@ -183,7 +252,7 @@ const shelves = (() => {
     const id = books[menuIndex].id;
     const card = shelfCards[menuIndex];
     const finished = card.state.status !== "finished";
-    if (!save(id + ":status", finished ? "finished" : "unread")) {
+    if (!commitProfile([id + ":status", finished ? "finished" : "unread"])) {
       toast("Could not update reading status.");
       return;
     }
@@ -205,10 +274,14 @@ const shelves = (() => {
   let resumeKey = "";
   function resume(show) {
     const area = $("resumeCard");
-    const recent = shelfCards
-      .filter((c) => c.state.status === "reading")
-      .sort((a, b) => b.state.recent - a.state.recent)[0];
-    area.hidden = !show || !!selected || !recent;
+    let recent;
+    if (show && !selected) {
+      for (const card of shelfCards) {
+        if (card.state.status === "reading" && (!recent || card.state.recent > recent.state.recent))
+          recent = card;
+      }
+    }
+    area.hidden = !recent;
     if (area.hidden) return;
     const ed = recent.edition;
     const pos = load(ed.id + ":position", {});
@@ -228,12 +301,17 @@ const shelves = (() => {
     heading.title = ed.title;
     const line = el("span", "continueInfo");
     line.append(
-      el("span", "", pos.section || authors(ed.credits)),
+      el("span", "", pos.section || "Reading progress"),
       el("span", "", recent.state.percent + "%")
     );
     const meter = el("i");
     meter.style.setProperty("--amount", recent.state.percent + "%");
-    block.append(el("span", "continueLabel", "Continue reading"), heading, line, meter);
+    const action = el("span", "continueLabel", "Continue reading");
+    action.prepend(icon("book"));
+    block.append(action, heading);
+    const byline = authors(ed.credits);
+    if (byline) block.append(el("span", "continueAuthor", byline));
+    block.append(line, meter);
     const arrow = el("span", "continueArrow");
     arrow.append(icon("arrow"));
     open.append(binding(ed), block, arrow);

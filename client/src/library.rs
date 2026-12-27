@@ -257,6 +257,11 @@ impl Library {
         let answer = match path {
             "/library/issues" => (serde_json::to_vec(&self.problems)?, "application/json"),
             "/scans" => (self.scans()?, "application/json"),
+            p if p.starts_with("/notes/@") => {
+                let index = self.index(&p["/notes/".len()..])?;
+                let notebook = notes::read(self.open(index)?)?;
+                (serde_json::to_vec(&notebook)?, "application/json")
+            }
             p if p.starts_with("/inspect/") => {
                 let index = self.index(&p["/inspect/".len()..])?;
                 let edition = self.editions.get(index).context("unknown book")?;
@@ -302,6 +307,35 @@ impl Library {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn shelf_notebooks_require_an_edition_and_revalidate_each_read() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("crossing.nou");
+        fs::write(
+            &path,
+            include_str!("../../format/examples/last-crossing.nou"),
+        )?;
+        let mut shelf = Library::from_dir(dir.path());
+        let endpoint = "/notes/@last-crossing.en.1";
+        let first: Value = serde_json::from_slice(&shelf.route(endpoint)?.0)?;
+        assert_eq!(first["notes"], json!([]));
+        assert!(shelf.route("/notes/0").is_err());
+        assert!(shelf.route("/notes/@missing").is_err());
+        let note = json!({
+            "id":"12345678123456781234567812345678", "color":"gold", "text":"A sound",
+            "citations":[{"edition":"last-crossing.en.1","block":"b1","quote":"bell"}]
+        });
+        let request = json!({"version": first["version"], "notes": [note]});
+        let saved = shelf.save_notes("@last-crossing.en.1", &serde_json::to_vec(&request)?)?;
+        let read: Value = serde_json::from_slice(&shelf.route(endpoint)?.0)?;
+        assert_eq!(read, saved);
+        assert_ne!(read["version"], first["version"]);
+        fs::write(path.with_extension("nou.notes.jsonl"), b"{}\n")?;
+        assert!(shelf.route(endpoint).is_err());
+        assert!(shelf.route("/book/@last-crossing.en.1").is_ok());
+        Ok(())
+    }
 
     #[test]
     fn scan_index_is_lazy_and_scoped_to_a_shelf_snapshot() -> Result<()> {

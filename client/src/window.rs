@@ -88,12 +88,12 @@ fn mark(x: f32, y: f32) -> Option<[u32; 3]> {
         && y <= 25. + (x - 6.) * 7.5 / 13.
         && x <= 17. + (y - 15.5) * 2. / 17.
     {
-        return Some([244, 238, 220]);
+        return Some([255, 255, 255]);
     }
     if x >= 12. && y >= 6. + (x - 12.) * 3.3 / 8. && y <= 6. + (x - 12.) * 7. / 8. {
-        return Some([228, 172, 104]);
+        return Some([202, 198, 255]);
     }
-    Some([22, 41, 38])
+    Some([91, 71, 214])
 }
 
 fn rgba(side: u32) -> Vec<u8> {
@@ -187,9 +187,9 @@ mod tests {
             let pixel = |x: usize, y: usize| &pixels[(y * side + x) * 4..][..4];
             assert_eq!(pixels.len(), side * side * 4);
             assert_eq!(pixel(0, 0), [0; 4]);
-            assert_eq!(pixel(side / 2, side / 2), [22, 41, 38, 255]);
-            assert_eq!(pixel(side / 4, side / 2), [244, 238, 220, 255]);
-            assert_eq!(pixel(side / 2, side / 4), [228, 172, 104, 255]);
+            assert_eq!(pixel(side / 2, side / 2), [91, 71, 214, 255]);
+            assert_eq!(pixel(side / 4, side / 2), [255, 255, 255, 255]);
+            assert_eq!(pixel(side / 2, side / 4), [202, 198, 255, 255]);
             assert!(pixels.chunks_exact(4).any(|p| (1..255).contains(&p[3])));
             for y in 0..side {
                 for x in 0..side / 2 {

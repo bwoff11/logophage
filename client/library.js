@@ -2,6 +2,8 @@
 // Keep the shelf cheap. Images load when visible. Only Inspect asks for a full inventory.
 const shelfCards = [];
 let ordering;
+let reverseOrder = load("sortReverse", false);
+const dateLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 let scanIndex = null,
   scanning = null,
@@ -12,6 +14,7 @@ const normalizeTitle = (s) =>
   s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/gu, " ");
 
 async function loadLibrary() {
+  cancelOpen();
   const version = ++shelfRequest;
   const fresh = await getJSON("/library");
   if (version !== shelfRequest) return;
@@ -67,7 +70,7 @@ async function refreshLibrary() {
   }
 }
 $("refresh").onclick = refreshLibrary;
-$("libraryType").onclick = () => showDialog($("settings"));
+$("libraryType").onclick = showSettings;
 function layout(list) {
   $("titles").classList.toggle("list", list);
   pressed("gridMode", !list);
@@ -79,13 +82,14 @@ $("layout").onclick = () => layout(true);
 $("gridMode").onclick = () => layout(false);
 
 function readingState(ed) {
-  const state = load(ed.id + ":position", ed.previous ? load(ed.previous + ":position", {}) : {});
+  // Compatibility with an archived edition is checked only after parsing
+  // the current book. Until then, never promise a location it may not have.
+  const state = load(ed.id + ":position", {});
   const percent =
     state.percent ?? (state.total ? Math.max(1, Math.round(((state.index + 1) * 100) / state.total)) : 0);
   const finished = state.finished ?? state.index === state.total - 1;
   const status = !state.total ? "unread" : finished ? "finished" : "reading";
-  const bookmarked =
-    load(ed.id + ":bookmarks", ed.previous ? load(ed.previous + ":bookmarks", []) : []).length > 0;
+  const bookmarked = load(ed.id + ":bookmarks", []).length > 0;
   const recent = load(ed.id + ":lastRead", 0);
   const annotated = !!ed.hasNotes;
   const override = load(ed.id + ":status", null);
@@ -97,14 +101,35 @@ function readingState(ed) {
     annotated,
   };
 }
+function updateAnnotation(id, hasNotes) {
+  const index = books.findIndex((ed) => ed.id === id);
+  if (index < 0) return;
+  books[index].hasNotes = hasNotes;
+  if (!shelfCards[index]) return;
+  refreshCard(shelfCards[index]);
+  if (!$("library").hidden) arrangeLibrary();
+}
 function refreshCard(card) {
   ordering = undefined;
+  card.edition.hasNotes = !!books[card.index].hasNotes;
   const state = readingState(card.edition);
   const label = card.element.querySelector(".readStatus");
   label.textContent =
     state.status === "unread" ? "Unread" : state.status === "finished" ? "Finished" : state.percent + "%";
+  label.dataset.status = state.status;
   label.style.setProperty("--amount", state.percent + "%");
   label.append(el("i"));
+  const time = card.element.querySelector(".lastRead");
+  const date = state.recent ? new Date(state.recent) : null;
+  if (date && Number.isFinite(date.valueOf())) {
+    time.textContent = dateLabel.format(date);
+    time.dateTime = date.toISOString();
+    time.title = date.toLocaleString();
+  } else {
+    time.textContent = "—";
+    time.removeAttribute("datetime");
+    time.title = "Never opened";
+  }
   card.element.classList.toggle("pinned", pins.has(card.edition.id));
   card.state = state;
 }
@@ -154,40 +179,63 @@ function placeholder(img) {
 function clothFor(ed) {
   return !ed.cover || load(ed.id + ":cloth", placeholders.get(ed.id) || false);
 }
+// A work keeps the same jacket across imports. Eight line drawings are
+// shared by the shelf, search hits and the small reader cover.
 const clothColors = [
-  "#425848",
-  "#944825",
-  "#344c68",
-  "#714561",
-  "#254d61",
-  "#814338",
-  "#325649",
-  "#45396a",
-  "#773148",
-  "#513650",
-  "#976122",
+  ["#164941", "#fbf3ce", "#9bdbc1"],
+  ["#e95d34", "#261d28", "#ffdc8c"],
+  ["#f2d9a2", "#382329", "#9b392d"],
+  ["#472653", "#f8deea", "#f5a265"],
+  ["#143e77", "#fff8df", "#6cdaea"],
+  ["#222536", "#faf0df", "#ff8062"],
+  ["#6c292b", "#fff4dc", "#ffaf8f"],
+  ["#4a4a93", "#f9f9ff", "#bbd7fb"],
+  ["#d0d9cc", "#1e353a", "#546f67"],
+  ["#4c3049", "#f9e6ce", "#dfac9d"],
+  ["#ede6de", "#1c2645", "#2459aa"],
 ];
-// Small, scalable line ornaments for editions without their own cover.
+function engraving(count, curve) {
+  return Array.from({ length: count }, (_, i) => curve(i)).join(" ");
+}
+function oval(x, y, radius, height, rotation) {
+  const angle = (rotation * Math.PI) / 180;
+  const dx = Number((radius * Math.cos(angle)).toFixed(2));
+  const dy = Number((radius * Math.sin(angle)).toFixed(2));
+  const arc = `a${radius} ${height} ${rotation} 1 0`;
+  return `M${x - dx} ${y - dy}${arc} ${2 * dx} ${2 * dy}${arc} ${-2 * dx} ${-2 * dy}Z`;
+}
 const ornaments = [
-  "M4 17Q8 9 12 17T20 17 M3 14Q8 6 12 14T21 14 M4 11Q8 3 12 11T20 11 M6 8Q9 4 12 8T18 9",
-  "M12 2 14 10 22 12 14 14 12 22 10 14 2 12 10 10Z M6 6l5 4m2 0 5-4M6 18l5-4m2 0 5 4M12 5a7 7 0 1 0 .01 0",
-  "M2 14h20M3 17h18M5 20h14M6 14a6 6 0 0 1 12 0M12 2v4M5 5l2.2 2.2M19 5l-2.2 2.2M2 9l2 1M22 9l-2 1",
-  "M3 18 12 3l9 15Zm4 3L3 9h18l-4 12L12 6ZM12 13v9M4 11l16 5M4 16l16-5",
-  "M12 3a9 9 0 1 0 .01 0M12 3c-7 4-7 14 0 18 7-4 7-14 0-18ZM3 12h18M12 2v20M5 6q7 4 14 0M5 18q7-4 14 0",
-  "M4 4h16v16H4z M12 1l11 11-11 11L1 12Z M12 6a6 6 0 1 0 .01 0M12 9l3 3-3 3-3-3Z",
+  engraving(24, (i) => `M-5 ${19 + i * 2}Q25 ${-23 + i * 3} 51 ${26 + i * 2}T110 ${32 + i}`),
+  engraving(23, (i) => oval(28 + 2.25 * i, 36, 17, 32, -28 + i)),
+  engraving(20, (i) => `M${3 * i - 7} 81L${52 + i * 2} 6l34 74`),
+  engraving(20, (i) => oval(51, 36, 3 + i * 2, 33, 0)),
+  engraving(17, (i) => `M0 ${50 + i * 2}C${7 + i * 2} -24 ${65 - i * 2} 80 100 ${2 + 3 * i}`),
+  engraving(15, (i) => {
+    const angle = i * 0.073;
+    const size = 34 - i * 1.37;
+    const x = Math.round(size * Math.cos(angle) * 10) / 10;
+    const y = Math.round(size * Math.sin(angle) * 10) / 10;
+    return `M${52 - x + y} ${38 - x - y}l${2 * x} ${2 * y} ${-2 * y} ${2 * x} ${-2 * x} ${-2 * y}Z`;
+  }),
+  engraving(30, (i) => oval(52, 37, 16, 35, i * 6)),
+  engraving(22, (i) => `M-5 ${25 + i * 3}q28 ${-14 + i} 54 0t57 -3`),
 ];
 function binding(ed, original = false) {
   const cover = el("span", "binding");
   const tint = Array.from(ed.work).reduce((sum, c) => (sum * 31 + c.codePointAt(0)) >>> 0, 0);
-  cover.style.setProperty("--cloth", clothColors[tint % clothColors.length]);
+  const colors = clothColors[tint % clothColors.length];
+  ["cloth", "print", "foil"].forEach((name, i) => cover.style.setProperty("--" + name, colors[i]));
+  const motif = (tint >>> 8) % ornaments.length;
+  cover.dataset.print = motif;
+  cover.setAttribute("aria-hidden", "true");
   const title = el("span", "clothTitle", ed.title);
-  title.classList.toggle("long", ed.title.length > 35);
+  title.dir = "auto";
+  title.classList.toggle("long", ed.title.length > 33);
   const label = el("span", "clothBy", authors(ed.credits));
-  const seal = el("span", "clothSeal");
-  const glyph = lineDrawing(ornaments[(tint >>> 8) % ornaments.length]);
-  seal.append(glyph);
-  cover.append(title, seal, label);
-  for (const detail of [title, seal, label]) detail.setAttribute("aria-hidden", "true");
+  const glyph = lineDrawing(ornaments[motif]);
+  glyph.setAttribute("viewBox", "0 0 100 76");
+  glyph.setAttribute("preserveAspectRatio", "none");
+  cover.append(label, title, glyph);
   if (ed.cover && (original || !clothFor(ed))) {
     const img = el("img");
     img.alt = "";
@@ -203,24 +251,74 @@ function binding(ed, original = false) {
   }
   return cover;
 }
-async function readVolume(index) {
+// A jump from the shelf is reversible. Only undo reading progress and
+// the active edition. Deliberate edits such as bookmarks and notes survive.
+function readingSnapshot(id) {
+  return ["position", "status", "lastRead"].map((key) => {
+    const storage = id + ":" + key;
+    return [storage, load(storage, null)];
+  });
+}
+function shelfVisit(edition) {
+  return {
+    edition,
+    saved: [["book", load("book", null)], ...readingSnapshot(edition)],
+    term: $("librarySearch").value,
+    scope: $("scope").value,
+    scroll: $("library").scrollTop,
+  };
+}
+function backToShelf(visit) {
+  $("scope").value = visit.scope;
+  showLibrary(true, visit);
+  $("library").scrollTop = visit.scroll;
+  if (visit.result) passages.restore(visit.result);
+  else if (visit.review) restoreReview(visit);
+  else {
+    const target = mobile.matches ? $("showRail") : $("openCitation");
+    target.focus({ preventScroll: true });
+  }
+}
+function resumeIndex() {
+  const preferred = load("book", null);
+  return preferred ? books.findIndex((ed) => ed.id === preferred || ed.previous === preferred) : -1;
+}
+
+function cancelOpen() {
+  if (!$("library").hasAttribute("aria-busy")) return;
+  requestNumber++;
+  $("library").removeAttribute("aria-busy");
+}
+let shelfPosition;
+async function readVolume(index, focusOnReturn = false) {
   if (!books[index]) return false;
+  if (!$("library").hidden) {
+    shelfPosition =
+      $("titles").hidden || $("importDialog").open
+        ? null
+        : {
+            edition: books[index].id,
+            term: $("librarySearch").value,
+            scroll: $("library").scrollTop,
+            focused: focusOnReturn,
+          };
+  }
   closeMenu();
   if ($("inspectDialog").open) $("inspectDialog").close();
   if ($("importDialog").open) $("importDialog").close();
   if (mobile.matches) sidebar(false);
-  const key = books[index].id + ":status";
-  if (load(key, null) === "unread") save(key, null);
-  if (books[index].id === book?.id) {
-    showLibrary(false);
-    save(book.id + ":lastRead", Date.now());
-    return true;
-  }
   const id = books[index].id;
-  const request = requestNumber + 1;
+  // The loaded book can be a dismissed preview. Reuse it only while it
+  // is also the active edition in the reader profile.
+  const reuse = id === book?.id && load("book", null) === id;
+  const request = ++requestNumber;
   $("library").setAttribute("aria-busy", "true");
   try {
-    if (!(await openBook(index)) || book?.id !== id) return false;
+    if (!reuse && (!(await openBook(index, request)) || requestNumber !== request || book?.id !== id))
+      return false;
+    const key = id + ":status";
+    if (load(key, null) === "unread") save(key, null);
+    if (reuse) save(id + ":lastRead", Date.now());
     showLibrary(false);
     return true;
   } catch (error) {
@@ -240,7 +338,9 @@ function buildLibrary() {
   books.forEach((original, i) => {
     const ed = shelfEdition(original);
     const wrapper = el("div", "shelf-item");
-    const b = button("", () => readVolume(i));
+    // Keyboard and assistive activation have no pointer click count. A focus
+    // ring alone doesn't reliably identify them across browser engines.
+    const b = button("", (event) => readVolume(i, event.detail === 0));
     b.className = "volume";
     b.title = ed.title;
     const people = ed.credits.filter((c) => c.role === "author").map((c) => c.name);
@@ -251,7 +351,7 @@ function buildLibrary() {
     const marker = icon("pin");
     marker.classList.add("pinnedMark");
     heading.prepend(marker);
-    b.append(binding(ed), heading, el("small", "", author || ed.lang), status);
+    b.append(binding(ed), heading, el("small", "", author || ed.lang), el("time", "lastRead"), status);
     const more = button("", () => openMenu(i));
     more.className = "more";
     more.setAttribute("aria-label", "Actions for " + ed.title);
@@ -292,18 +392,33 @@ function buildLibrary() {
 }
 function arrangeLibrary() {
   const raw = $("librarySearch").value.trim();
-  const full = $("scope").value === "passages" && raw;
+  const notes = $("scope").value === "notes";
+  const full = books.length > 0 && (notes || ($("scope").value === "passages" && !!raw));
   const term = full ? "" : normalizeTitle(raw);
   const status = $("filterStatus").value,
     author = $("filterAuthor").value,
     scan = $("filterScans").value;
   const count = [status, author, scan].filter(Boolean).length;
   const waiting = !!(books.length && scan && !scanIndex);
+  $("shelfLayout").inert = !!full;
   $("filterCount").hidden = !count;
   $("filterCount").textContent = count;
   $("resetFilters").disabled = !count && !raw;
   const order = $("sort").value;
-  if (ordering?.order !== order) {
+  if (ordering?.order !== order || ordering.reverse !== reverseOrder) {
+    const descending = (order === "recent" || order === "progress") !== reverseOrder;
+    const direction = descending ? "descending" : "ascending";
+    $("sortOrder").dataset.direction = direction;
+    $("sortOrder").title = "Sort " + (descending ? "ascending" : "descending");
+    $("sortOrder").setAttribute("aria-label", $("sortOrder").title);
+    for (const column of $("listHead").children) {
+      const active = column.dataset.order === order;
+      const name = column.textContent;
+      column.setAttribute("aria-label", "Sort by " + name + (active ? ", currently " + direction : ""));
+      column.setAttribute("aria-pressed", String(active));
+      column.replaceChildren(document.createTextNode(name));
+      if (active) column.append(icon(descending ? "down" : "up"));
+    }
     const sorted = [...shelfCards].sort((a, b) => {
       const pin = Number(pins.has(b.edition.id)) - Number(pins.has(a.edition.id));
       if (pin) return pin;
@@ -311,16 +426,19 @@ function arrangeLibrary() {
       if (order === "recent") delta = b.state.recent - a.state.recent;
       if (order === "progress") delta = b.state.percent - a.state.percent;
       if (order === "author") delta = collator.compare(a.author, b.author);
-      return delta || collator.compare(a.edition.title, b.edition.title) || a.index - b.index;
+      if (order === "title") delta = collator.compare(a.edition.title, b.edition.title);
+      if (delta) return reverseOrder ? -delta : delta;
+      return collator.compare(a.edition.title, b.edition.title) || a.index - b.index;
     });
     const list = $("titles");
     for (const [rank, card] of sorted.entries())
       if (list.children[rank] !== card.element) list.insertBefore(card.element, list.children[rank]);
-    ordering = { order, sorted };
+    ordering = { order, sorted, reverse: reverseOrder };
   }
   const matches = [];
   for (const card of ordering.sorted) {
     const hide =
+      (notes && !card.state.annotated) ||
       !card.search.includes(term) ||
       (author && !card.people.includes(author)) ||
       !shelves.accepts(card, status) ||
@@ -329,15 +447,27 @@ function arrangeLibrary() {
     if (!hide) matches.push(card.edition);
   }
   shelves.update();
-  shelves.resume(!count && !raw);
+  shelves.resume(!count && !raw && !notes);
   $("empty").hidden = waiting || matches.length > 0 || !books.length || !!full;
   const emptyList = shelves.hasSelection() && !count && !raw;
+  const hints = {
+    pinned: "Pin a book from its menu to keep it at the top of your library.",
+    reading: "Open a book to start reading. Books in progress will appear here.",
+    finished: "Books you finish or mark as finished will appear here.",
+    bookmarked: "Bookmark a place in a book to find it here.",
+    unread: "All your books have been opened.",
+    annotated: "Select text in a book to highlight it or add a note.",
+  };
+  const hint = !raw && !author && !scan && !shelves.hasSelection() && hints[status];
   $("emptyMessage").textContent = emptyList
-    ? "Add books to this collection from the book menu."
-    : "No matching titles.";
-  $("emptyReset").textContent = emptyList ? "Browse all books" : "Clear search and filters";
+    ? "This collection is empty. Choose Edit collection to add books."
+    : hint || "No matching titles.";
+  $("emptyReset").textContent = emptyList || hint ? "Browse all books" : "Clear search and filters";
   $("total").textContent = waiting ? "…" : matches.length;
   $("titles").hidden = waiting || !!full || !books.length;
+  $("listHead").hidden = $("titles").hidden || !matches.length;
+  $("titles").classList.toggle("large", shelfCards.length > 24);
+  $("resume").hidden = !$("resumeCard").hidden || resumeIndex() < 0;
   passages.start(full ? raw : "", matches, waiting);
   if (books.length && scan && !scanIndex && !scanning) indexScans();
 }
@@ -369,12 +499,21 @@ function indexScans() {
       }
     });
 }
-function showLibrary(show, term = "", restore = []) {
-  save("inLibrary", show);
+function showLibrary(show, { term, saved = [], remember = true } = {}) {
+  if (remember) save("inLibrary", show);
   if (show) narrator.stop();
   if (show && mobile.matches && !document.body.classList.contains("closed")) sidebar(false);
-  if (show && book) savePosition();
-  for (const [key, value] of restore) save(key, value);
+  if (show && book) {
+    savePosition();
+    // Going to Library accepts the new place. Never replay a snapshot
+    // from an earlier visit after the book is opened again.
+    const boundary = linkTrail.findLastIndex((entry) => entry.shelf || entry.previousBook);
+    if (boundary >= 0) {
+      linkTrail.splice(0, boundary + 1);
+      updateHistory();
+    }
+  }
+  for (const [key, value] of saved) save(key, value);
   shelves.railOpen(false);
   if (!show) passages.cancel(true);
   $("selection").hidden = true;
@@ -393,27 +532,59 @@ function showLibrary(show, term = "", restore = []) {
     vp.focus({ preventScroll: true });
     return;
   }
-  $("librarySearch").value = term;
+  const position = term === undefined && shelfPosition?.edition === book?.id ? shelfPosition : null;
+  $("librarySearch").value = term ?? position?.term ?? "";
   $("library").scrollTop = 0;
   if (!shelfCards.length) buildLibrary();
   else if (book && bookIndex >= 0) refreshCard(shelfCards[bookIndex]);
   arrangeLibrary();
-  $("resume").hidden = !book || bookIndex < 0;
-  if (!mobile.matches && books.length) $("librarySearch").focus({ preventScroll: true });
+  if (position && (position.scroll || position.focused)) {
+    $("library").scrollTop = position.scroll;
+    focusVolume(position.edition);
+  }
 }
-$("book").onclick = document.querySelector("button.home").onclick = () => showLibrary(true);
-$("resume").onclick = () => readVolume(bookIndex);
-$("librarySearch").oninput = arrangeLibrary;
-$("sort").onchange = () => {
-  save("sort", $("sort").value);
+$("quickHome").onclick =
+  $("book").onclick =
+  document.querySelector("button.home").onclick =
+    () => showLibrary(true);
+$("resume").onclick = () => readVolume(resumeIndex());
+function updateShelf() {
+  cancelOpen();
+  $("library").scrollTop = 0;
   arrangeLibrary();
+}
+$("librarySearch").oninput = updateShelf;
+$("librarySearch").onkeydown = (e) => {
+  if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+
+  if (e.key !== "ArrowDown" && e.key !== "Enter") return;
+  const result = $("titles").hidden
+    ? $("passageList").querySelector(".passageGroup button")
+    : $("titles").querySelector(".shelf-item:not([hidden]) .volume");
+  if (!result) return;
+  e.preventDefault();
+  result.focus();
+  if (e.key === "Enter") result.click();
 };
+function sortShelf(order, reverse) {
+  $("sort").value = order;
+  reverseOrder = reverse;
+  save("sort", order);
+  save("sortReverse", reverse);
+  updateShelf();
+}
+$("sort").onchange = () => sortShelf($("sort").value, false);
+$("sortOrder").onclick = () => sortShelf($("sort").value, !reverseOrder);
+for (const column of $("listHead").children)
+  column.onclick = () =>
+    sortShelf(column.dataset.order, column.dataset.order === $("sort").value && !reverseOrder);
 $("showFilters").onclick = () => {
   const show = $("filters").hidden;
+  if (show) $("library").scrollTop = 0;
   $("filters").hidden = !show;
   $("showFilters").setAttribute("aria-expanded", String(show));
 };
-for (const id of ["filterStatus", "filterAuthor", "filterScans"]) $(id).onchange = arrangeLibrary;
+for (const id of ["filterStatus", "filterAuthor", "filterScans"]) $(id).onchange = updateShelf;
 $("emptyReset").onclick = $("resetFilters").onclick = (event) => {
   if (
     event.currentTarget.id === "emptyReset" &&
@@ -423,9 +594,21 @@ $("emptyReset").onclick = $("resetFilters").onclick = (event) => {
   )
     shelves.reset();
   for (const id of ["filterStatus", "filterAuthor", "filterScans", "librarySearch"]) $(id).value = "";
-  arrangeLibrary();
+  updateShelf();
+  if (event.currentTarget.id === "emptyReset") $("librarySearch").focus();
 };
 
+function focusVolume(id) {
+  const item = shelfCards.find((card) => card.edition.id === id)?.element;
+  if (item && !item.hidden && !$("titles").hidden) {
+    const volume = item.querySelector(".volume");
+    volume.focus({ preventScroll: true });
+    volume.scrollIntoView({ block: "nearest" });
+  } else if (books.length) $("librarySearch").focus();
+  else $("chooseFirst").focus();
+}
+
+let menuAnchor;
 function openMenu(index, event) {
   menuIndex = index;
   shelves.prepareMenu(books[index], shelfCards[index].state);
@@ -433,6 +616,7 @@ function openMenu(index, event) {
   const menu = $("volumeMenu");
   menu.hidden = false;
   const rect = shelfCards[index].element.querySelector(".more").getBoundingClientRect();
+  menuAnchor = rect.top;
   const x = event?.clientX || rect.right - menu.offsetWidth;
   const y = event?.clientY || rect.bottom + 4;
   menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + "px";
@@ -450,10 +634,22 @@ document.addEventListener("pointerdown", (e) => {
 document.addEventListener("focusin", (e) => {
   if (!e.target.closest("#volumeMenu")) closeMenu();
 });
-$("library").addEventListener("scroll", () => closeMenu(), { passive: true });
+$("library").addEventListener(
+  "scroll",
+  ({ currentTarget }) => {
+    // Scroll anchoring can adjust scrollTop as jackets come into view
+    // without moving the book that owns the menu.
+    if (!$("volumeMenu").hidden) {
+      const anchor = shelfCards[menuIndex].element.querySelector(".more").getBoundingClientRect();
+      if (Math.abs(anchor.top - menuAnchor) > 1) closeMenu();
+    }
+    currentTarget.classList.toggle("scrolled", currentTarget.scrollTop > 0);
+  },
+  { passive: true }
+);
 addEventListener("resize", () => closeMenu());
 document.addEventListener("keydown", (e) => {
-  if ($("library").hidden || document.querySelector("dialog[open]")) return;
+  if (e.defaultPrevented || $("library").hidden || document.querySelector("dialog[open]")) return;
   if (e.key === "Escape" && $("library").classList.contains("railOpen")) {
     e.preventDefault();
     shelves.railOpen(false);
@@ -491,7 +687,18 @@ document.addEventListener("keydown", (e) => {
     }
     return;
   }
-  if (e.key === "Escape" && book && !$("librarySearch").value) showLibrary(false);
+  if (e.key === "Escape" && !e.isComposing) {
+    const field = $("librarySearch");
+    e.preventDefault();
+    if (field.value) {
+      field.value = "";
+      updateShelf();
+      field.focus();
+    } else if (!$("filters").hidden) {
+      $("showFilters").click();
+      $("showFilters").focus();
+    } else readVolume(resumeIndex());
+  }
 });
 $("menuRead").onclick = () => readVolume(menuIndex);
 $("menuInspect").onclick = () => inspectVolume(menuIndex);
@@ -503,5 +710,5 @@ $("menuPin").onclick = () => {
   refreshCard(shelfCards[menuIndex]);
   closeMenu(true);
   arrangeLibrary();
-  shelfCards[menuIndex].element.scrollIntoView({ block: "nearest" });
+  focusVolume(ed.id);
 };

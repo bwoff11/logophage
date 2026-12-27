@@ -13,9 +13,11 @@
     <link rel="stylesheet" href="/pagination.css" />
     <link rel="stylesheet" href="/shelf.css" />
     <link rel="stylesheet" href="/reading.css" />
+    <link rel="stylesheet" href="/settings.css" />
     <script defer src="/shell.js"></script>
     <script defer src="/reader.js"></script>
     <script defer src="/position.js"></script>
+    <script defer src="/skim.js"></script>
     <script defer src="/bookmarks.js"></script>
     <script defer src="/pagination.js"></script>
     <script defer src="/find.js"></script>
@@ -28,15 +30,15 @@
     <script defer src="/import.js"></script>
   </head>
   <body>
-    <aside id="shelf" aria-label="Book navigation">
+    <aside class="rail" id="shelf" aria-label="Book navigation">
       <header class="brand">
-        <button class="home" aria-label="Open library" title="Library">
+        <button class="home" aria-label="Logophage · Open library" title="Library">
           <img src="/mark.svg" alt="" />
           Logophage
         </button>
         <button data-icon="close" id="closeShelf" aria-label="Close sidebar"></button>
       </header>
-      <button id="book" aria-label="Choose a book">
+      <button id="book" aria-description="Open library">
         <span id="bookBinding" hidden></span>
         <span>
           <strong id="bookTitle"></strong>
@@ -105,6 +107,12 @@
     <main>
       <header id="tools">
         <div class="actions">
+          <button
+            id="quickHome"
+            data-icon="books"
+            aria-label="Open library"
+            title="Open library (L)"
+          ></button>
           <button id="panel" data-icon="panel" aria-label="Toggle sidebar" title="Toggle sidebar"></button>
           <button
             id="returnLink"
@@ -115,6 +123,13 @@
           >
             <span>Back</span>
           </button>
+          <button
+            id="forwardLink"
+            data-icon="right"
+            aria-label="Forward to next location"
+            title="Forward to next location (Alt+→)"
+            hidden
+          ></button>
           <span id="runningTitle"></span>
         </div>
         <div class="switch" id="view">
@@ -159,9 +174,10 @@
         </div>
       </header>
       <div id="readingPane">
-        <div id="viewport" tabindex="0" aria-label="Reading area">
+        <div id="viewport" tabindex="0" role="region" aria-label="Reading area">
           <article id="paper"></article>
           <div id="scan" hidden>
+            <h1 id="scanHeading"></h1>
             <button class="zoomTarget" id="zoomScan" aria-label="Zoom scanned page" aria-pressed="false">
               <img id="facsimile" alt="Original page" />
             </button>
@@ -173,7 +189,11 @@
         </aside>
       </div>
       <footer>
-        <input id="progress" type="range" aria-label="Book position" min="0" max="1" value="0" />
+        <div id="scrubber">
+          <div id="chapterTicks" aria-hidden="true"></div>
+          <input id="progress" type="range" aria-label="Book position" min="0" max="1" value="0" />
+          <div id="skimPreview" hidden aria-hidden="true"></div>
+        </div>
         <div class="actions status">
           <button id="readingStats" aria-label="Change reading progress display">
             <span id="percent"></span>
@@ -205,10 +225,10 @@
         </div>
       </footer>
     </main>
-    <section id="library" hidden aria-label="Library">
+    <section id="library" role="main" hidden aria-label="Library">
       <button id="shelfShade" aria-label="Close library navigation" tabindex="-1"></button>
-      <aside class="libraryHead" id="libraryRail" aria-label="Shelves">
-        <div class="railBrand">
+      <aside class="rail libraryHead" id="libraryRail" aria-label="Shelves">
+        <div class="railBrand brand">
           <span class="home">
             <img src="/mark.svg" alt="" />
             Logophage
@@ -245,83 +265,87 @@
         </div>
       </aside>
       <div class="shelves">
-        <div class="libraryTitle">
-          <div class="shelfHeading">
-            <button
-              id="showRail"
-              data-icon="panel"
-              aria-controls="libraryRail"
-              aria-expanded="false"
-              aria-label="Show library navigation"
-            ></button>
-            <h1>
-              <span id="shelfName">All books</span>
-              <span id="total"></span>
-            </h1>
-            <button
-              id="manageCollection"
-              data-icon="edit"
-              aria-label="Edit collection"
-              title="Edit collection"
-              hidden
-            ></button>
-          </div>
-          <div class="actions">
-            <button id="resume" data-icon="book" title="Return to book" aria-label="Return to book" hidden>
-              <span>Resume</span>
-            </button>
-            <button
-              id="refresh"
-              data-icon="refresh"
-              title="Refresh library (F5)"
-              aria-label="Refresh library"
-            ></button>
-            <button id="addBooks" class="primary" data-icon="plus" title="Add books (Ctrl+O)">
-              Add books
-            </button>
-          </div>
-        </div>
-        <details id="libraryIssues" hidden>
-          <summary></summary>
-          <ul></ul>
-        </details>
-        <div id="resumeCard" hidden></div>
-        <div class="libraryTools">
-          <div class="filter">
-            <i data-icon="search"></i>
-            <input
-              type="search"
-              id="librarySearch"
-              aria-label="Filter library"
-              placeholder="Search titles and authors"
-              maxlength="1024"
-              autocomplete="off"
-            />
-            <select id="scope" aria-label="Search in">
-              <option value="titles">Titles</option>
-              <option value="passages">Full text</option>
-            </select>
-          </div>
-          <div class="arrange">
-            <button id="showFilters" data-icon="filters" aria-expanded="false" aria-controls="filters">
-              Filters
-              <span id="filterCount" hidden></span>
-            </button>
-            <label class="order">
-              <i data-icon="sort"></i>
-              <select id="sort" aria-label="Sort books">
-                <option value="title">Title</option>
-                <option value="author">Author</option>
-                <option value="recent">Recently read</option>
-                <option value="progress">Progress</option>
-              </select>
-            </label>
-            <div class="switch" id="shelfLayout">
-              <button id="gridMode" data-icon="grid" title="Grid view" aria-label="Grid view"></button>
-              <button id="layout" data-icon="list" title="List view" aria-label="List view"></button>
+        <header class="shelfHeader">
+          <div class="libraryTitle">
+            <div class="shelfHeading">
+              <button
+                id="showRail"
+                data-icon="panel"
+                aria-controls="libraryRail"
+                aria-expanded="false"
+                aria-label="Show library navigation"
+              ></button>
+              <h1>
+                <span id="shelfName">All books</span>
+                <span id="total"></span>
+              </h1>
+              <button
+                id="manageCollection"
+                data-icon="edit"
+                aria-label="Edit collection"
+                title="Edit collection"
+                hidden
+              ></button>
+            </div>
+            <div class="actions">
+              <button
+                id="resume"
+                data-icon="book"
+                title="Return to book"
+                aria-label="Return to book"
+                hidden
+              >
+                <span>Resume</span>
+              </button>
+              <button
+                id="refresh"
+                data-icon="refresh"
+                title="Refresh library (F5)"
+                aria-label="Refresh library"
+              ></button>
+              <button id="addBooks" class="primary" data-icon="plus" title="Add books (Ctrl+O)">
+                Add books
+              </button>
             </div>
           </div>
-        </div>
+          <div class="libraryTools">
+            <div class="filter">
+              <i data-icon="search"></i>
+              <input
+                type="search"
+                id="librarySearch"
+                aria-label="Filter library"
+                placeholder="Search titles and authors"
+                maxlength="1024"
+                autocomplete="off"
+              />
+              <select id="scope" aria-label="Search in">
+                <option value="titles">Titles</option>
+                <option value="passages">Full text</option>
+                <option value="notes">Notes</option>
+              </select>
+            </div>
+            <div class="arrange">
+              <button id="showFilters" data-icon="filters" aria-expanded="false" aria-controls="filters">
+                Filters
+                <span id="filterCount" hidden></span>
+              </button>
+              <div class="order">
+                <button id="sortOrder" aria-label="Reverse sort order" data-icon="sort"></button>
+                <select id="sort" aria-label="Sort books">
+                  <option value="title">Title</option>
+                  <option value="author">Author</option>
+                  <option value="recent">Last read</option>
+                  <option value="progress">Progress</option>
+                </select>
+              </div>
+              <div class="switch" id="shelfLayout">
+                <button id="gridMode" data-icon="grid" title="Grid view" aria-label="Grid view"></button>
+                <button id="layout" data-icon="list" title="List view" aria-label="List view"></button>
+              </div>
+            </div>
+          </div>
+        </header>
         <div id="filters" hidden>
           <label>
             Reading status
@@ -351,6 +375,11 @@
           </label>
           <button id="resetFilters">Clear filters</button>
         </div>
+        <details id="libraryIssues" hidden>
+          <summary></summary>
+          <ul></ul>
+        </details>
+        <div id="resumeCard" hidden></div>
         <section id="passages" aria-label="Full text search results" hidden>
           <header>
             <span id="passageSummary" role="status"></span>
@@ -359,6 +388,12 @@
           <div id="passageList"></div>
           <button id="moreBooks" class="primary" hidden>Show more books</button>
         </section>
+        <div id="listHead" role="group" aria-label="Sort by column">
+          <button data-order="title">Title</button>
+          <button data-order="author">Author</button>
+          <button data-order="recent">Last read</button>
+          <button data-order="progress">Progress</button>
+        </div>
         <div id="titles"></div>
         <div id="empty" role="status" hidden>
           <p id="emptyMessage">No matching titles.</p>
@@ -372,15 +407,15 @@
           <small>EPUB · PDF · FB2 · TXT · HTML · .nou</small>
         </div>
       </div>
+      <div id="volumeMenu" role="menu" aria-label="Book actions" hidden>
+        <button id="menuRead" data-icon="book" role="menuitem">Open book</button>
+        <button id="menuPin" data-icon="star" role="menuitem">Pin to top</button>
+        <button id="menuShelve" data-icon="folder" role="menuitem">Collections</button>
+        <button id="menuFinished" data-icon="ring" role="menuitem">Mark finished</button>
+        <button id="menuCover" data-icon="jacket" role="menuitem">Use cloth cover</button>
+        <button id="menuInspect" data-icon="info" role="menuitem">Inspect</button>
+      </div>
     </section>
-    <div id="volumeMenu" role="menu" aria-label="Book actions" hidden>
-      <button id="menuRead" data-icon="book" role="menuitem">Open book</button>
-      <button id="menuPin" data-icon="star" role="menuitem">Pin to top</button>
-      <button id="menuShelve" data-icon="folder" role="menuitem">Collections</button>
-      <button id="menuFinished" data-icon="ring" role="menuitem">Mark finished</button>
-      <button id="menuCover" data-icon="jacket" role="menuitem">Use cloth cover</button>
-      <button id="menuInspect" data-icon="info" role="menuitem">Inspect</button>
-    </div>
     <dialog id="collectionDialog" aria-labelledby="collectionHeading">
       <header>
         <h2 id="collectionHeading">New collection</h2>
@@ -396,6 +431,20 @@
           placeholder="Collection name"
           maxlength="60"
         />
+        <section id="membership" hidden>
+          <header>
+            <label for="membershipFilter">Books</label>
+            <small id="membershipCount" role="status"></small>
+          </header>
+          <input
+            type="search"
+            id="membershipFilter"
+            placeholder="Filter titles and authors"
+            autocomplete="off"
+            aria-controls="membershipList"
+          />
+          <div id="membershipList"></div>
+        </section>
         <div id="collectionError" role="alert" hidden></div>
         <div class="formActions">
           <button id="collectionDelete" type="button" hidden>Delete collection</button>
@@ -493,14 +542,23 @@
       <div id="results"></div>
       <button id="moreResults" hidden>Show more results</button>
     </dialog>
-    <dialog id="settings">
+    <dialog id="settings" aria-labelledby="settingsName">
       <header>
-        <h2>Reading settings</h2>
+        <h2 id="settingsName">Reading settings</h2>
         <button data-icon="close" aria-label="Close"></button>
       </header>
       <div id="preferences">
+        <p id="profileWarning" role="alert" hidden>
+          Profile storage is full or blocked. Some changes will be lost when this window closes.
+        </p>
         <section aria-label="Layout and type">
-          <h3>Reading</h3>
+          <div id="specimen" aria-hidden="true">
+            <p>There was a book on the windowsill, its pages moving gently in the light.</p>
+          </div>
+          <div class="typeRow">
+            <h3>Typography</h3>
+            <button id="resetType" title="Reset text and layout">Reset</button>
+          </div>
           <div class="typeRow">
             Layout
             <div class="switch" id="layoutModes" role="group" aria-label="Reading layout">
@@ -513,17 +571,17 @@
             Typeface
             <button id="face" aria-haspopup="dialog" data-icon="swap">Serif</button>
           </div>
-          <label>
+          <label for="font">
             Font size
             <output id="fontValue"></output>
             <input type="range" id="font" min="15" max="36" />
           </label>
-          <label>
+          <label for="leading">
             Line spacing
             <output id="leadingValue"></output>
             <input type="range" id="leading" min="1.25" max="2.15" step=".05" />
           </label>
-          <label>
+          <label for="width">
             Text width
             <output id="widthValue"></output>
             <input type="range" id="width" min="480" max="940" step="10" />
@@ -600,6 +658,8 @@
         </dd>
         <dt>Next match</dt>
         <dd><kbd>F3</kbd></dd>
+        <dt>Select current match</dt>
+        <dd><kbd>Enter</kbd></dd>
         <dt>Previous match</dt>
         <dd>
           <kbd>Shift</kbd>
@@ -622,10 +682,15 @@
           <kbd>Shift</kbd>
           <kbd>Space</kbd>
         </dd>
-        <dt>Return after a jump</dt>
+        <dt>Back after a jump</dt>
         <dd>
           <kbd>Alt</kbd>
           <kbd>←</kbd>
+        </dd>
+        <dt>Forward after a jump</dt>
+        <dd>
+          <kbd>Alt</kbd>
+          <kbd>→</kbd>
         </dd>
         <dt>Text size or reset</dt>
         <dd>
@@ -646,7 +711,7 @@
         <dd><kbd>Esc</kbd></dd>
       </dl>
     </dialog>
-    <dialog id="fontDialog">
+    <dialog id="fontDialog" aria-label="Choose a typeface">
       <header>
         <input
           id="fontSearch"
@@ -657,8 +722,16 @@
         <button data-icon="close" aria-label="Close"></button>
       </header>
       <div id="fontList"></div>
+      <button id="fontLicenses">Geist and Literata licenses</button>
     </dialog>
-    <dialog id="jumpDialog">
+    <dialog id="licenseDialog" aria-labelledby="licenseTitle">
+      <header>
+        <h2 id="licenseTitle">Font licenses</h2>
+        <button data-icon="close" aria-label="Close"></button>
+      </header>
+      <pre id="licenseText" tabindex="0"></pre>
+    </dialog>
+    <dialog id="jumpDialog" aria-labelledby="jumpTitle">
       <header>
         <h2 id="jumpTitle">Go to</h2>
         <button data-icon="close" aria-label="Close"></button>
@@ -697,17 +770,32 @@
         <button data-color="iris" aria-label="Iris" title="Iris"></button>
       </div>
       <p id="noteError" role="alert" hidden></p>
+      <div id="discardNote" hidden>
+        <span>Discard your changes?</span>
+        <button id="keepDraft">Keep editing</button>
+        <button id="discardDraft">Discard</button>
+      </div>
       <div class="noteActions">
         <button id="removeNote" hidden>Remove</button>
         <button id="saveNote" class="primary" title="Save (Ctrl+Enter)">Save</button>
       </div>
     </dialog>
-    <div id="selection" role="group" aria-label="Selected text" hidden>
-      <button id="highlight" data-icon="marker" title="Highlight selection">Highlight</button>
+    <section id="selection" aria-label="Selected text" hidden>
+      <div id="highlightChoices" role="group" aria-label="Highlight">
+        <button
+          id="highlight"
+          data-color="gold"
+          title="Highlight in gold"
+          aria-label="Highlight in gold"
+        ></button>
+        <button data-color="mint" title="Highlight in mint" aria-label="Highlight in mint"></button>
+        <button data-color="iris" title="Highlight in iris" aria-label="Highlight in iris"></button>
+      </div>
       <button id="addNote" data-icon="note" title="Add a note">Note</button>
-      <button id="copy" data-icon="link">Copy citation</button>
+      <button id="copyText" data-icon="copy" title="Copy text">Copy</button>
+      <button id="copy" data-icon="link" title="Copy citation">Copy citation</button>
       <button id="google" data-icon="search" title="Send this exact phrase to Google">Search Google</button>
-    </div>
+    </section>
     <div id="toast" role="status" hidden></div>
   </body>
 </html>

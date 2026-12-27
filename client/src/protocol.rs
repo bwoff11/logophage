@@ -127,6 +127,7 @@ impl Reader {
             "/reader.js" => (include_bytes!("../reader.js").to_vec(), SCRIPT),
             "/bookmarks.js" => (include_bytes!("../bookmarks.js").to_vec(), SCRIPT),
             "/position.js" => (include_bytes!("../position.js").to_vec(), SCRIPT),
+            "/skim.js" => (include_bytes!("../skim.js").to_vec(), SCRIPT),
             "/pagination.js" => (include_bytes!("../pagination.js").to_vec(), SCRIPT),
             "/pagination.css" => (include_bytes!("../pagination.css").to_vec(), STYLE),
             "/find.js" => (include_bytes!("../find.js").to_vec(), SCRIPT),
@@ -138,6 +139,7 @@ impl Reader {
             "/listen.css" => (include_bytes!("../listen.css").to_vec(), STYLE),
             "/listen.js" => (include_bytes!("../listen.js").to_vec(), SCRIPT),
             "/reading.css" => (include_bytes!("../reading.css").to_vec(), STYLE),
+            "/settings.css" => (include_bytes!("../settings.css").to_vec(), STYLE),
             "/notes.js" => (include_bytes!("../notes.js").to_vec(), SCRIPT),
             "/notes.css" => (include_bytes!("../notes.css").to_vec(), STYLE),
             "/import.js" => (include_bytes!("../import.js").to_vec(), SCRIPT),
@@ -150,6 +152,28 @@ impl Reader {
                 JSON,
             ),
             "/range.svg" => (include_bytes!("../range.svg").to_vec(), "image/svg+xml"),
+            "/fonts/Literata.woff2" => (
+                include_bytes!("../fonts/Literata.woff2").to_vec(),
+                "font/woff2",
+            ),
+            "/fonts/Literata-Italic.woff2" => (
+                include_bytes!("../fonts/Literata-Italic.woff2").to_vec(),
+                "font/woff2",
+            ),
+            "/fonts/licenses" => (
+                concat!(
+                    include_str!("../fonts/Geist-OFL.txt"),
+                    "\n\n",
+                    include_str!("../fonts/Literata-OFL.txt")
+                )
+                .as_bytes()
+                .to_vec(),
+                "text/plain; charset=utf-8",
+            ),
+            "/fonts/Geist.woff2" => (
+                include_bytes!("../fonts/Geist.woff2").to_vec(),
+                "font/woff2",
+            ),
             "/mark.svg" => (include_bytes!("../mark.svg").to_vec(), "image/svg+xml"),
             "/alive" => (b"Logophage/0.1".to_vec(), "text/plain"),
             "/instance" => (self.instance().into_bytes(), "text/plain"),

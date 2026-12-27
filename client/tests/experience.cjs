@@ -17,6 +17,12 @@ module.exports = (test, session) => {
     assert.equal(await $("#matchNumber").textContent(), "Citation");
     await page.keyboard.press("Alt+ArrowLeft");
     await $("#library").waitFor();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("nou:book"))), null);
+    assert.ok(await $("#resume").isHidden());
+    assert.equal(
+      await page.evaluate(() => JSON.parse(localStorage.getItem("nou:last-crossing.en.1:position"))),
+      null
+    );
     await $('.volume[title="The Winter Reading Room"]').click();
     await $("#where").click();
     await $("#pageField").fill("50%");
@@ -104,8 +110,9 @@ module.exports = (test, session) => {
     const { page, $, errors } = await session(t, true);
     await $("#scope").selectOption("passages");
     await $("#librarySearch").fill("snowfall");
-    await $(".passageGroup h3").waitFor();
+    await $(".passageGroup h2").waitFor();
     assert.equal(await $(".passageGroup button:not(.allPassages)").count(), 8);
+    assert.match(await $(".passageExcerpt small").first().innerText(), /Page 3$/);
     await $("#showFilters").click();
     await $("#filterStatus").selectOption("unread");
     await $("#filterAuthor").selectOption("A. Example");
@@ -114,12 +121,13 @@ module.exports = (test, session) => {
     );
     await $("#librarySearch").fill("BELl");
     await page.waitForFunction(() => document.querySelectorAll(".passageGroup button").length === 3);
-    assert.equal(await $(".passageGroup h3").textContent(), "Last Crossing");
+    assert.equal(await $(".passageGroup h2").textContent(), "Last Crossing");
+    assert.equal(await $(".passageExcerpt small").nth(1).innerText(), "The Landing · Footnote");
     await $(".passageGroup button").nth(1).click();
     await $("#paper details[open] mark.current").waitFor();
     assert.equal(await $("#matchNumber").textContent(), "2 / 3");
     await page.keyboard.press("Alt+ArrowLeft");
-    await $(".passageGroup h3").waitFor();
+    await $(".passageGroup h2").waitFor();
     assert.equal(await $("#filterAuthor").inputValue(), "A. Example");
     assert.equal(await $(".passageGroup button").count(), 3);
     assert.equal(

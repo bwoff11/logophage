@@ -82,7 +82,7 @@ const finder = (() => {
       const entry = button("", () => choose(draft, first));
       const title =
         page.section.title +
-        " · " +
+        (page.source ? " · Page " : " · Loc. ") +
         page.label +
         (footnote ? " · Footnote" : "") +
         (starts.length > 1 ? " · " + starts.length + " matches" : "");

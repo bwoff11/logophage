@@ -59,7 +59,7 @@ const shelfEditor = (() => {
       name === original.title && names.join("; ") === authorLine(original)
         ? null
         : { title: name, authors: names };
-    if (!save(original.id + ":label", label)) {
+    if (!commitProfile([original.id + ":label", label])) {
       error.textContent = "Could not save to this reader profile.";
       error.hidden = false;
       return;
@@ -76,6 +76,14 @@ const shelfEditor = (() => {
   return { open };
 })();
 
+$("inspectDialog").addEventListener("close", () => {
+  if (
+    !$("library").hidden &&
+    !$("library").hasAttribute("aria-busy") &&
+    !document.querySelector("dialog[open]")
+  )
+    focusVolume(inspectId);
+});
 $("inspectRead").onclick = () => {
   const index = books.findIndex((b) => b.id === inspectId);
   if (index < 0) toast("This edition has left the library.");
@@ -174,13 +182,24 @@ async function inspectVolume(index) {
       );
   }
 }
+async function restoreReview(visit) {
+  const index = books.findIndex((ed) => ed.id === visit.edition);
+  if (index < 0) return;
+  await inspectVolume(index);
+  const review = $("conversionReview");
+  if (!$("inspectDialog").open || inspectId !== visit.edition || !review) return;
+  review.open = true;
+  const source = review.querySelector('[data-page="' + visit.review.page + '"]');
+  $("inspectScroll").scrollTop = visit.review.scroll;
+  source?.focus({ preventScroll: true });
+}
 function reviewPanel(ed, meta) {
   const details = el("details", "review");
   details.id = "conversionReview";
   const total = meta.uncertain;
   const heading = total
     ? total.toLocaleString() + " " + (total === 1 ? "page" : "pages") + " to check"
-    : "Conversion review · " + meta.issues;
+    : "Conversion details";
   details.append(el("summary", "", heading));
   if (total) {
     const message = "Compare uncertain transcripts with the original page before quoting.";
@@ -189,10 +208,19 @@ function reviewPanel(ed, meta) {
     for (const { page, label } of meta.uncertain_pages) {
       const link = button(label || "#" + page, async () => {
         const index = books.findIndex((b) => b.id === ed.id);
+        const visit = shelfVisit(ed.id);
+        visit.review = { page, scroll: $("inspectScroll").scrollTop };
         if (!(await readVolume(index))) return;
         const target = pages.findIndex((p) => p.source?.page === page);
-        if (target !== -1) setMode("scan", target);
+        if (target === -1) {
+          backToShelf(visit);
+          return;
+        }
+        beforeJump();
+        linkTrail.at(-1).shelf = visit;
+        setMode("scan", target);
       });
+      link.dataset.page = page;
       link.title = "View scan · File page " + page;
       links.append(link);
     }

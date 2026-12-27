@@ -222,7 +222,7 @@
     const issues = result.issues || 0;
     state.textContent = result.state === "added" ? "Added" : "Already in library";
     if (issues) {
-      const details = button(issues + " review " + (issues === 1 ? "item" : "items"), async () => {
+      const details = button("Review conversion", async () => {
         const index = books.findIndex((ed) => ed.id === result.edition);
         if (index < 0) {
           state.textContent = "This edition is in the archive.";
@@ -234,6 +234,8 @@
           $("conversionReview").scrollIntoView({ block: "start" });
         }
       });
+      details.setAttribute("aria-label", "Review conversion of " + result.title);
+      details.title = issues.toLocaleString() + (issues === 1 ? " report entry" : " report entries");
       details.className = "reviewLink";
       details.disabled = true;
       entry.review = details;
@@ -248,6 +250,7 @@
       dialog.close();
       readVolume(index);
     });
+    open.setAttribute("aria-label", "Open " + result.title);
     open.append(icon("arrow"));
     open.disabled = true;
     entry.open = open;
@@ -307,7 +310,9 @@
     summary(counts.join(" · "));
     if (dialog.open) {
       list.scrollTop = 0;
-      (entries.find((e) => e.open)?.open || $("runImport")).focus({ preventScroll: true });
+      const first = entries.find((entry) => entry.open && !entry.open.disabled);
+      if (first) first.row.scrollIntoView({ block: "nearest" });
+      (first?.open || $("runImport")).focus({ preventScroll: true });
     }
   }
   $("runImport").onclick = run;

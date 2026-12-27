@@ -102,7 +102,10 @@ function keepPlace(change) {
         : locationNow()
       : null;
   change();
-  if (point) restoreLayout(point);
+  if (point) {
+    if (layoutSize !== sizeKey()) updateComparison();
+    restoreLayout(point);
+  }
 }
 function restoreLayout(point) {
   if (!point || mode !== "text" || !rendered || at !== point.index) return;
@@ -213,6 +216,21 @@ function updateComparison() {
   const visible = !!(p?.source && compare && mode === "text" && pane.clientWidth >= 830);
   $("comparison").hidden = !visible;
   pane.classList.toggle("comparing", visible);
+  // A full-page figure can be the same image as the comparison scan.
+  // Use its existing selectable transcript on the left and keep manual
+  // disclosure choices when returning to a single pane.
+  if (rendered && !!rendered.comparing !== visible) {
+    rendered.comparing = visible;
+    for (const details of paper.querySelectorAll(".pageReplica details")) {
+      if (visible && !details.open) {
+        details.dataset.autoOpen = "";
+        details.open = true;
+      } else if (!visible && "autoOpen" in details.dataset) {
+        details.open = false;
+        delete details.dataset.autoOpen;
+      }
+    }
+  }
   pressed("compareButton", visible);
   pressed("textButton", !visible && mode === "text");
   pressed("scanButton", mode === "scan");
@@ -232,13 +250,9 @@ function display(index) {
   at = index;
   $("back").disabled = index === 0;
   $("forward").disabled = index === pages.length - 1;
-  $("progress").value = index;
-  $("progress").setAttribute("aria-valuetext", p.section.title + " · Page " + p.label);
-  $("progress").style.setProperty(
-    "--pos",
-    (pages.length > 1 ? (index / (pages.length - 1)) * 100 : 100) + "%"
-  );
-  $("where").textContent = p.label.length > 8 ? p.label : "Page " + p.label;
+  skim.update(index);
+  $("where").textContent = p.label.length > 8 ? p.label : (p.source ? "Page " : "Loc. ") + p.label;
+  $("where").title = (p.source ? "Go to page" : "Go to location") + " (Ctrl+G)";
   $("chapterTitle").textContent = p.section.title;
   $("scanButton").disabled = !p.source;
   updateComparison();
@@ -271,6 +285,7 @@ function go(index, y = 0, anchor) {
     resetZoom($("scan"));
     $("facsimile").src = imageURL(page.source.asset);
     $("facsimile").alt = "Scanned page " + page.label;
+    $("scanHeading").textContent = page.section.title + " · " + $("facsimile").alt;
     vp.scrollTo(0, 0);
   } else {
     place({ index, offset: y, anchor });
@@ -323,14 +338,6 @@ vp.addEventListener(
   { passive: true }
 );
 
-$("progress").onpointermove = (event) => {
-  if (!pages) return;
-  const bar = event.currentTarget;
-  const rect = bar.getBoundingClientRect();
-  const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-  const p = pages[Math.round((pages.length - 1) * ratio)];
-  bar.title = p.section.title + " · Page " + p.label;
-};
 $("compareButton").onclick = () => viewText(true);
 $("textButton").onclick = () => viewText(false);
 $("scanButton").onclick = () => {
