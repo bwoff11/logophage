@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+case "$(uname -s)" in
+  Linux*) suffix= ;;
+  MINGW*|MSYS*|CYGWIN*) suffix=.exe ;;
+  *) echo "Logophage supports Windows and Linux." >&2; exit 1 ;;
+esac
+rebuild=false
+if [ "${1-}" = "--rebuild" ]; then
+  rebuild=true
+  shift
+fi
+if [ "$rebuild" = true ] || [ ! -x "bin/logophage$suffix" ] || [ ! -x "bin/nou$suffix" ]; then
+  if [ "$rebuild" = true ] || [ ! -x "target/release/logophage$suffix" ] || [ ! -x "target/release/nou$suffix" ]; then
+    cargo build --release --locked --workspace
+  fi
+  mkdir -p bin
+  install -m 755 "target/release/nou$suffix" "bin/nou$suffix"
+  install -m 755 "target/release/logophage$suffix" "bin/logophage$suffix"
+fi
+exec "bin/logophage$suffix" "$@"

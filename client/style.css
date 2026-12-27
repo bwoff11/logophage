@@ -1,0 +1,611 @@
+/* Shared chrome. Both rails use the same measure, insets and masthead. */
+@font-face {
+  font-family: "Geist UI";
+  src: url("/fonts/Geist.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Logophage Serif";
+  src: url("/fonts/Literata.woff2") format("woff2");
+  font-weight: 200 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Logophage Serif";
+  src: url("/fonts/Literata-Italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 200 900;
+  font-display: swap;
+}
+:root {
+  --surface: #fff;
+  --page: #fdfbf6;
+  --ink: #22212a;
+  --active: #5b47d6;
+  --rail: #f3f4f9;
+  --rail-ink: #171927;
+  --on-active: #fff;
+  --rail-active: var(--active);
+  --accent: var(--active);
+  --muted: color-mix(in srgb, var(--ink) var(--muted-weight, 70%), var(--surface));
+  --rule: color-mix(in srgb, var(--ink) 13%, var(--surface));
+  --soft: color-mix(in srgb, var(--ink) 5%, var(--surface));
+  --wash: color-mix(in srgb, var(--active) 10%, var(--surface));
+  --line: color-mix(in srgb, var(--rail-ink) 12%, var(--rail));
+  --nav-ink: color-mix(in srgb, var(--rail-ink) 83%, var(--rail));
+  --hint: color-mix(in srgb, var(--rail-ink) var(--hint-weight, 68%), var(--rail));
+  --rail-wash: color-mix(in srgb, var(--rail-active) 10%, var(--rail));
+  --elevation: 0 2px 5px #1016310a, 0 12px 36px #1519371a;
+  --bar: clamp(248px, var(--sidebar-width, clamp(250px, 19.5vw, 298px)), min(380px, 34vw));
+  --top: 80px;
+  --gutter: clamp(26px, 3.55vw, 68px);
+  --inset: 16px;
+  --serif: "Logophage Serif", Georgia, "Palatino Linotype", "Liberation Serif", serif;
+  --sans: "Geist UI", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --body-face: var(--serif);
+  --font: 21px;
+  --width: 680px;
+  --leading: 1.65;
+  font: 14px/1.45 var(--sans);
+  color: var(--ink);
+  background: var(--page);
+  color-scheme: light;
+  accent-color: var(--active);
+}
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, currentColor 20%, transparent) transparent;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  display: flex;
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+::selection {
+  background: color-mix(in srgb, var(--active) 24%, transparent);
+  color: inherit;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+input::placeholder,
+textarea::placeholder {
+  opacity: 1;
+  color: var(--muted);
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 9px;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 6px 10px;
+  background: transparent;
+  cursor: pointer;
+  font-weight: 500;
+  letter-spacing: -0.012em;
+  transition:
+    background-color 0.14s,
+    color 0.14s,
+    box-shadow 0.14s;
+}
+:where(button:hover:not(:disabled)) {
+  background-color: var(--soft);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.primary {
+  background: var(--active);
+  color: var(--on-active);
+  font-weight: 580;
+  padding: 10px 17px;
+  box-shadow:
+    inset 0 1px #ffffff26,
+    0 2px 4px color-mix(in srgb, var(--active) 18%, transparent);
+}
+button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--active) 90%, var(--ink));
+}
+:where(button, input, select, textarea, summary, a):focus-visible {
+  outline: 2px solid var(--active);
+  outline-offset: 2px;
+}
+svg {
+  width: 19px;
+  height: 19px;
+  display: block;
+  flex-shrink: 0;
+}
+button[aria-pressed="true"]:not(:where(#tabs button, .switch button, [data-color])) {
+  color: var(--active);
+  background-color: var(--wash);
+}
+#pin[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.actions:last-child {
+  justify-content: flex-end;
+}
+.switch {
+  background: var(--soft);
+  display: flex;
+  border-radius: 11px;
+  padding: 3px;
+  gap: 2px;
+}
+.switch button {
+  min-height: 31px;
+  font-size: 13px;
+  line-height: 1.2;
+  padding: 5px 13px;
+  color: var(--muted);
+  border-radius: 8px;
+}
+.switch button svg {
+  width: 16px;
+  height: 16px;
+}
+.switch button:hover {
+  color: var(--ink);
+}
+.switch button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow:
+    0 1px 4px #11143120,
+    0 0 0 1px #15183808;
+}
+input[type="range"] {
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--active);
+}
+select {
+  max-width: 100%;
+  cursor: pointer;
+}
+select option {
+  color: var(--ink);
+  background: var(--surface);
+}
+.rail {
+  position: relative;
+  width: var(--bar);
+  height: 100dvh;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  color: var(--rail-ink);
+  background: var(--rail);
+  border-inline-end: 1px solid var(--line);
+  padding: 0 var(--inset);
+  overflow: hidden;
+}
+.divider {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 3px;
+  background: var(--rail-active);
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+.divider:is(:hover, :active, :focus-visible)::before {
+  opacity: 0.68;
+}
+.divider:focus-visible {
+  outline-offset: -3px;
+}
+.rail :focus-visible {
+  outline-color: var(--rail-active);
+}
+.rail .brand {
+  display: flex;
+  flex: 0 0 var(--top);
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 9px 0;
+}
+.home {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  gap: 11px;
+  height: 40px;
+  font: 680 21.5px/1 var(--sans);
+  letter-spacing: -0.055em;
+}
+.home img {
+  width: 33px;
+  height: 33px;
+}
+button.home:hover {
+  background: none;
+  color: var(--rail-active);
+}
+.rail button:not(.home):hover {
+  background-color: color-mix(in srgb, var(--rail-ink) 6%, transparent);
+}
+.rail button[aria-current="true"],
+.rail button[aria-current="true"]:hover {
+  background-color: var(--rail-wash);
+  color: var(--rail-active);
+  font-weight: 610;
+}
+body:not(.closed) #quickHome,
+#shade,
+#shelfShade,
+#closeShelf,
+#showRail,
+#hideRail,
+.closed #shelf {
+  display: none;
+}
+@media (max-width: 900px) {
+  .divider {
+    display: none;
+  }
+  :root {
+    --bar: min(314px, 86vw);
+    --top: 68px;
+    --gutter: 26px;
+  }
+  #shelf,
+  #libraryRail {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 5;
+    box-shadow: 16px 0 48px #07091d21;
+  }
+  #library:not(.railOpen) #libraryRail {
+    display: none;
+  }
+  #closeShelf,
+  #showRail,
+  #hideRail {
+    display: inline-flex;
+  }
+  body:not(.closed, .immersive) #shade,
+  .railOpen #shelfShade {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 4;
+    width: 100%;
+    height: 100%;
+    background: #0e102863;
+    border-radius: 0;
+  }
+}
+@media (max-width: 600px), (max-height: 580px) {
+  :root {
+    --top: 62px;
+    --gutter: 18px;
+    --inset: 13px;
+  }
+}
+@media (max-width: 380px) {
+  :root {
+    --gutter: 13px;
+  }
+}
+
+/* Dialogs are on the interface surface even if the page uses tinted paper. */
+dialog {
+  color: var(--ink);
+  background: var(--surface);
+  width: min(94vw, 460px);
+  border: 1px solid var(--rule);
+  padding: 22px 24px 24px;
+  border-radius: 20px;
+  box-shadow:
+    0 24px 90px #090d2730,
+    0 3px 12px #15193112;
+  max-height: 92dvh;
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background: rgba(14, 16, 36, 0.32);
+  backdrop-filter: blur(5px);
+}
+dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+dialog header > button {
+  flex: none;
+  padding: 6px;
+  color: var(--muted);
+  margin-right: -6px;
+}
+dialog h2 {
+  font: 630 21px/1.25 var(--sans);
+  letter-spacing: -0.04em;
+  margin: 0;
+}
+dialog label {
+  margin: 16px 0;
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+}
+label output {
+  float: right;
+  color: var(--muted);
+}
+select,
+#pageField,
+#query {
+  border-radius: 9px;
+  border: 1px solid var(--rule);
+  padding: 7px 10px;
+  background: var(--soft);
+}
+dialog label input {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+}
+#jump {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+}
+#jump label {
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+  line-height: 1.5;
+}
+#pageField {
+  padding: 10px 12px;
+}
+#jump button {
+  min-height: 42px;
+}
+#jumpHint {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#searchDialog {
+  width: min(94vw, 630px);
+  max-height: 78dvh;
+  margin-top: 9vh;
+}
+#query {
+  width: 100%;
+  font-size: 17px;
+  padding: 9px 12px;
+}
+#results {
+  overflow: auto;
+  margin-top: 12px;
+  max-height: 48vh;
+}
+#results button {
+  width: 100%;
+  text-align: left;
+  align-items: start;
+  flex-direction: column;
+  padding: 12px;
+  gap: 4px;
+  line-height: 1.5;
+}
+#results small {
+  font-size: 13px;
+  color: var(--muted);
+}
+#results span {
+  font-family: var(--serif);
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+#keys dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px 8px;
+  align-items: center;
+  font-size: 14px;
+  margin: 0;
+}
+#keys dd {
+  margin: 0;
+  text-align: right;
+}
+kbd {
+  font: 550 12px var(--sans);
+  display: inline-block;
+  min-width: 25px;
+  padding: 3px 6px;
+  border: 1px solid var(--rule);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--soft);
+  text-align: center;
+}
+.findOptions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+#resultSummary {
+  margin-right: auto;
+}
+.findOptions button {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 550;
+}
+#moreResults {
+  width: 100%;
+  color: var(--accent);
+  margin-top: 8px;
+}
+#findSteps button {
+  padding: 6px 10px;
+}
+#matchNumber {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+mark.current {
+  background: var(--accent);
+  color: var(--on-active);
+}
+mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--active) 23%, transparent);
+  border-radius: 2px;
+}
+#imageDialog {
+  width: fit-content;
+  max-width: 96vw;
+  max-height: 96dvh;
+  padding: 14px 18px 18px;
+}
+#imageDialog header {
+  margin-bottom: 10px;
+}
+#imageDialog h2 {
+  font: 500 14px var(--sans);
+}
+#imageDetail {
+  overflow: auto;
+  max-height: calc(96dvh - 80px);
+  max-width: calc(96vw - 38px);
+}
+#detailImage {
+  display: block;
+  cursor: zoom-in;
+  max-height: calc(96dvh - 80px);
+  max-width: 100%;
+  margin: auto;
+}
+#imageDialog.zoom #detailImage {
+  cursor: zoom-out;
+  max-height: none;
+  max-width: none;
+  min-width: 120vw;
+}
+#toast {
+  position: fixed;
+  z-index: 10;
+  bottom: 78px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  font: 500 13px/1.45 var(--sans);
+  padding: 11px 16px;
+  background: var(--ink);
+  color: var(--surface);
+  border-radius: 11px;
+  box-shadow: var(--elevation);
+  width: max-content;
+  max-width: calc(100vw - 40px);
+}
+@media (max-width: 480px) {
+  dialog {
+    padding: 18px;
+    border-radius: 16px;
+  }
+  #keys dl {
+    font-size: 13px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* Preserve state and geometry when Windows replaces the app's colors. */
+@media (forced-colors: active) {
+  :is(button[aria-pressed="true"], button[aria-current="true"], mark.current) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  button:focus-visible,
+  input:focus-visible,
+  a:focus-visible {
+    outline: 2px dashed ButtonText;
+    outline-offset: 1px;
+  }
+  #themes button::before,
+  #highlightChoices button::before,
+  #noteColors button[data-color],
+  #noteFilter button[data-color],
+  #swatches input {
+    forced-color-adjust: none;
+  }
+  .highlight,
+  mark {
+    text-decoration: underline double Highlight;
+  }
+  #preferences input[type="range"],
+  #progress {
+    forced-color-adjust: none;
+    --active: Highlight;
+    --surface: Canvas;
+    --rule: ButtonText;
+  }
+  #progress::-webkit-slider-thumb {
+    opacity: 1;
+  }
+  #resumeCard button,
+  .switch button,
+  .rail button:hover {
+    border: 1px solid ButtonText;
+  }
+  #library #resumeCard button {
+    background-image: none;
+  }
+  #resumeCard button::before {
+    display: none;
+  }
+  .binding {
+    forced-color-adjust: none;
+  }
+}

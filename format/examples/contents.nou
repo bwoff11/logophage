@@ -1,0 +1,8 @@
+{"type":"edition","nou":"0.1","id":"crossing.en.2","work":"crossing","title":"Crossing","lang":"en","credits":[{"role":"author","name":"A. Example"}]}
+{"type":"section","id":"contents","parent":"crossing.en.2","role":"contents","title":"Contents"}
+{"type":"block","id":"entry","parent":"contents","role":"item","text":"The Landing","marks":[{"role":"link","quote":"The Landing","to":"s1"}]}
+{"type":"block","id":"entry2","parent":"contents","role":"item","text":"The Sound","marks":[{"role":"link","quote":"The Sound","to":"s2"}]}
+{"type":"section","id":"s1","parent":"crossing.en.2","role":"scene","title":"The Landing"}
+{"type":"block","id":"b1","parent":"s1","role":"line","speaker":"Mara","text":"Stay. Stay. I can’t."}
+{"type":"section","id":"s2","parent":"crossing.en.2","role":"scene","title":"The Sound"}
+{"type":"block","id":"b2","parent":"s2","role":"line","speaker":"Eli","text":"Then why is the bell getting closer?"}

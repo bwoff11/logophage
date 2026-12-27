@@ -1,0 +1,8 @@
+{"type":"edition","nou":"0.1","id":"last-crossing.en.1","work":"last-crossing","title":"Last Crossing","lang":"en","credits":[{"role":"author","name":"A. Example"}]}
+{"type":"section","id":"landing","parent":"last-crossing.en.1","role":"scene","title":"The Landing"}
+{"type":"block","id":"b1","parent":"landing","role":"direction","text":"A bell sounds in the fog."}
+{"type":"note","id":"n1","role":"performance","target":{"block":"b1","quote":"bell"},"text":"Ring the bell behind the audience."}
+{"type":"block","id":"b2","parent":"landing","role":"line","text":"Stay. Stay. I can’t.","marks":[{"role":"speaker","name":"Mara","quote":"Stay. Stay."},{"role":"speaker","name":"Eli","quote":"I can’t."},{"role":"emphasis","quote":"Stay","prefix":"Stay. "}]}
+{"type":"block","id":"b3","parent":"landing","role":"line","speaker":"Mara","text":"The last boat left an hour ago."}
+{"type":"block","id":"b4","parent":"landing","role":"line","speaker":"Eli","text":"…"}
+{"type":"block","id":"b5","parent":"landing","role":"line","speaker":"Eli","text":"Then why is the bell getting closer?"}

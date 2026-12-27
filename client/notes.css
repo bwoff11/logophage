@@ -1,0 +1,294 @@
+[data-color="gold"] {
+  --highlighter: #ecb63a;
+}
+[data-color="mint"] {
+  --highlighter: #46c39e;
+}
+[data-color="iris"] {
+  --highlighter: #ab92fc;
+}
+.highlight {
+  color: inherit;
+  background: color-mix(in srgb, var(--highlighter) 38%, transparent);
+  border-radius: 0.13em;
+  cursor: pointer;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.highlight:hover {
+  background: color-mix(in srgb, var(--highlighter) 50%, transparent);
+}
+
+#selection {
+  width: max-content;
+  position: fixed;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  padding: 6px;
+  gap: 3px;
+  max-width: calc(100vw - 14px);
+  color: var(--ink);
+  background: var(--surface);
+  border-radius: 14px;
+  border: 1px solid var(--rule);
+  box-shadow:
+    0 3px 5px #1316380d,
+    0 12px 32px #11133529;
+}
+#selection button {
+  font: 500 13px/1.35 var(--sans);
+  gap: 6px;
+  flex: none;
+  min-height: 34px;
+  padding-inline: 9px;
+}
+#selection svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+#selection button:hover {
+  background: var(--soft);
+}
+#highlightChoices {
+  display: flex;
+  padding: 0 7px 0 2px;
+  border-right: 1px solid var(--rule);
+}
+#highlightChoices button[data-color] {
+  width: 31px;
+  min-width: 31px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+#highlightChoices button::before {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  background-color: var(--highlighter);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #0001;
+  transition: transform 0.15s;
+}
+#highlightChoices button:hover::before {
+  transform: scale(1.12);
+}
+#noteList button {
+  text-align: left;
+}
+#noteList .noteBody {
+  color: var(--nav-ink);
+  overflow-wrap: anywhere;
+  font-weight: 430;
+}
+#noteTools {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 11px;
+  padding: 0 2px;
+}
+#noteTools button {
+  font-size: 12px;
+  width: auto;
+  padding: 5px;
+  min-height: 31px;
+  align-items: center;
+  gap: 6px;
+  color: var(--nav-ink, var(--rail-ink));
+}
+#noteTools svg,
+.editNote svg {
+  width: 15px;
+  height: 15px;
+}
+.noteRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  position: relative;
+  margin: 0 0 16px 5px;
+}
+.noteRow::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  background: var(--highlighter);
+  border-radius: 1px;
+}
+.noteJump {
+  min-width: 0;
+  padding: 5px 9px 5px 12px;
+  display: grid;
+  justify-content: stretch;
+  gap: 6px;
+  align-items: start;
+}
+.noteJump small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.noteExcerpt {
+  color: var(--rail-ink);
+  font: 16px/1.42 var(--serif);
+}
+.noteBody {
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.noteExcerpt,
+.noteBody {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.editNote {
+  width: 30px;
+  flex: none;
+  color: var(--hint);
+  min-width: 30px;
+  min-height: 30px;
+  padding: 6px;
+  justify-content: center;
+}
+#noteQuote {
+  margin: 0 0 18px;
+  border-left: 2px solid var(--active);
+  padding: 0 14px;
+  font: 18px/1.5 var(--body-face);
+  max-height: 21dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#noteDialog label {
+  margin: 0 0 7px;
+  color: var(--muted);
+  font-size: 13px;
+}
+#noteText {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  padding: 11px 14px;
+  background: var(--soft);
+  line-height: 1.5;
+}
+#noteColors {
+  display: flex;
+  gap: 12px;
+  margin: 16px 0 22px;
+  padding-left: 3px;
+}
+#noteColors button[data-color] {
+  border-radius: 50%;
+  min-width: 26px;
+  min-height: 26px;
+  height: 26px;
+  width: 26px;
+  padding: 0;
+  background: var(--highlighter);
+  color: #1b2620;
+}
+#noteColors button[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 3px var(--ink);
+}
+#noteColors svg {
+  width: 16px;
+}
+#noteError {
+  font-size: 13px;
+  color: var(--accent);
+}
+.noteActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+}
+#removeNote {
+  color: var(--accent);
+}
+#saveNote {
+  margin-left: auto;
+  min-width: 85px;
+}
+#discardNote {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: var(--soft);
+  margin-bottom: 12px;
+}
+#discardNote span {
+  margin-right: auto;
+}
+#discardNote button {
+  padding: 5px;
+}
+#discardDraft {
+  color: var(--active);
+}
+#discardNote:not([hidden]) + .noteActions {
+  display: none;
+}
+#noteFilter {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 4px 10px;
+}
+#noteSearch {
+  min-width: 0;
+  border: 1px solid var(--line);
+  color: var(--rail-ink);
+  background: color-mix(in srgb, var(--rail-ink) 5%, transparent);
+  font-size: 13px;
+  padding: 9px;
+  border-radius: 8px;
+  flex: 1;
+}
+#noteSearch::placeholder {
+  color: var(--hint);
+}
+#noteFilter button[data-color] {
+  width: 25px;
+  height: 25px;
+  min-width: 25px;
+  min-height: 25px;
+  border-radius: 50%;
+  border: 4px solid var(--rail);
+  padding: 0;
+  flex: none;
+  background: var(--highlighter);
+}
+#noteFilter button[aria-pressed="true"] {
+  box-shadow: 0 0 0 1.5px var(--highlighter);
+}
+
+@media (max-width: 560px) {
+  #selection {
+    max-width: min(310px, calc(100vw - 12px));
+  }
+  #selection button {
+    padding-inline: 6px;
+  }
+}

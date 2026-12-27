@@ -1,0 +1,12 @@
+{"type":"edition","nou":"0.1","id":"tide-marks.1","work":"tide-marks","title":"Tide Marks","lang":"en","credits":[{"role":"editor","name":"E. Example"}]}
+{"type":"section","id":"north","parent":"tide-marks.1","role":"part","title":"North Beach"}
+{"type":"section","id":"print","parent":"north","role":"poem","title":"Print","credits":[{"role":"author","name":"A. Example"}]}
+{"type":"block","id":"p1","parent":"print","role":"line","text":"One print in the sand."}
+{"type":"block","id":"p2","parent":"print","role":"line","text":"     One shoe on the shore."}
+{"type":"section","id":"moon","parent":"north","role":"poem","title":"月","lang":"zh","credits":[{"role":"author","name":"B. Example"}]}
+{"type":"block","id":"m1","parent":"moon","role":"line","text":"海上有两个月亮。"}
+{"type":"note","id":"n1","role":"translation","lang":"en","target":{"block":"m1","quote":"海上有两个月亮。"},"text":"There are two moons on the sea."}
+{"type":"block","id":"m2","parent":"moon","role":"line","text":"我捞起一个。"}
+{"type":"note","id":"n2","role":"translation","lang":"en","target":{"block":"m2","quote":"我捞起一个。"},"text":"I scoop one up."}
+{"type":"section","id":"south","parent":"tide-marks.1","role":"part","title":"South Beach"}
+{"type":"block","id":"log","parent":"south","role":"paragraph","text":"By dawn the sea had washed the date from every page."}

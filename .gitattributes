@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.nou text eol=lf
+*.cmd text eol=crlf
+logophage text eol=lf
