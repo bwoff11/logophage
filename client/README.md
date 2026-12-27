@@ -1,8 +1,26 @@
 # Reader
 
-Run **Logophage.cmd** on Windows or `./logophage` on Linux. The launcher looks for the reader and converter in `bin/`. A source build requires Rust 1.87 or newer. Close the reader and pass `--rebuild` after editing source files.
+[Download Logophage 1.0.0](https://github.com/bwoff11/logophage/releases/tag/v1.0.0) for x86-64. Every release build includes the reader, the `nou` converter and PDFium.
 
-Windows uses WebView2. Linux opens the system browser through `xdg-open` or `gio`. The server binds to `127.0.0.1:41851` and exits after ten idle minutes. For another library, run `./logophage --serve 41852` and open the printed URL. Each port has separate browser storage.
+- **Windows** — Run the MSI and open Logophage from Start, or extract the entire ZIP and open `Logophage.exe`. The reader uses WebView2.
+- **Linux** — Install the DEB or RPM and open Logophage from the application menu. You can also make the AppImage executable or unpack the tarball and run `./logophage`. Use `--appimage-extract-and-run` if FUSE is unavailable.
+
+Linux opens the system browser through `xdg-open` or `gio`. The server binds to `127.0.0.1:41851` and exits after ten idle minutes. To choose a port, run `logophage --serve 41852` and open the printed URL. Each port has separate browser storage.
+
+## Library location
+
+| Build | Books, notebooks and reports |
+| --- | --- |
+| Windows MSI | `%LOCALAPPDATA%\Logophage\books` |
+| Linux DEB, RPM or AppImage | `$XDG_DATA_HOME/logophage/books` or `~/.local/share/logophage/books` |
+| Portable ZIP or tarball | `books/` beside the executable |
+| Source checkout | `books/` at the repository root |
+
+Installed builds create the directory on first import. To move an existing library, close the reader and copy the contents of `books/` into the new location. Keep a backup. Portable builds need a writable folder. Browser preferences and progress stay in the original profile.
+
+## From source
+
+Double-click **Logophage.cmd** on Windows or run `./logophage` on Linux. The launcher uses `bin/` or builds both binaries with Rust 1.87+. Close the reader and pass `--rebuild` after editing source files. For [PDF import](../format/PDF.md), place PDFium beside the converter or set `NOU_PDFIUM`.
 
 ## Library
 

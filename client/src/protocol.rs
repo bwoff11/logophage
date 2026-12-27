@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{path::PathBuf, sync::OnceLock};
 
+pub const APPLICATION: &str = concat!("Logophage/", env!("CARGO_PKG_VERSION"));
+
 pub const POLICY: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 pub fn fonts() -> &'static [u8] {
     static FONTS: OnceLock<Vec<u8>> = OnceLock::new();
@@ -64,7 +66,7 @@ impl Reader {
             .canonicalize()
             .unwrap_or_else(|_| self.books.clone());
         let id = Sha256::digest(path.as_os_str().as_encoded_bytes());
-        format!("Logophage/0.1 {id:x}")
+        format!("{APPLICATION} {id:x}")
     }
     pub fn get(&mut self, path: &str) -> Reply {
         match self.read(path) {
@@ -175,7 +177,7 @@ impl Reader {
                 "font/woff2",
             ),
             "/mark.svg" => (include_bytes!("../mark.svg").to_vec(), "image/svg+xml"),
-            "/alive" => (b"Logophage/0.1".to_vec(), "text/plain"),
+            "/alive" => (APPLICATION.as_bytes().to_vec(), "text/plain"),
             "/instance" => (self.instance().into_bytes(), "text/plain"),
             "/fonts" => (fonts().to_vec(), "application/json"),
             "/browsers" => (serde_json::to_vec(&search::browsers())?, "application/json"),

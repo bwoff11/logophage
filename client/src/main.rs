@@ -11,7 +11,11 @@ mod window;
 
 use anyhow::Result;
 use protocol::{POLICY, Reader, Reply, request_limit};
-use std::{env, fs, path::Path, time::Duration};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 // Reject links and Windows reparse points before treating shelf entries as
 // private files or directories. Callers separately check the required type.
@@ -29,7 +33,7 @@ fn direct_entry(meta: &fs::Metadata) -> bool {
 #[cfg(windows)]
 fn desktop(mut reader: Reader) -> Result<()> {
     use anyhow::Context;
-    use std::{path::PathBuf, sync::mpsc};
+    use std::sync::mpsc;
     use tao::{
         event::{Event, WindowEvent},
         event_loop::{ControlFlow, EventLoop},
@@ -213,19 +217,62 @@ fn serve(mut reader: Reader, port: u16, open: bool) -> Result<()> {
     Ok(())
 }
 
+// Unpacked releases carry their own books/ directory. Only the source
+// launchers put binaries below it in bin/ or target/{debug,release}/.
+fn portable_books(executable: &Path) -> Option<PathBuf> {
+    let dir = executable.parent()?;
+    let adjacent = dir.join("books");
+    if adjacent.is_dir() {
+        return Some(adjacent);
+    }
+    let root = if dir.ends_with("bin") {
+        dir.parent()?
+    } else if dir.parent()?.ends_with("target") {
+        dir.parent()?.parent()?
+    } else {
+        return None;
+    };
+    let books = root.join("books");
+    books.is_dir().then_some(books)
+}
+
+#[cfg(windows)]
+fn installed_books() -> Result<PathBuf> {
+    use anyhow::Context;
+    let data = env::var_os("LOCALAPPDATA").context("Missing LOCALAPPDATA")?;
+    Ok(PathBuf::from(data).join("Logophage/books"))
+}
+
+#[cfg(not(windows))]
+fn installed_books() -> Result<PathBuf> {
+    use anyhow::Context;
+    let data = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join(".local/share"))
+        })
+        .context("Set HOME or XDG_DATA_HOME to an absolute directory")?;
+    Ok(data.join("logophage/books"))
+}
+
 fn run() -> Result<()> {
-    std::thread::spawn(protocol::fonts);
-    let exe = env::current_exe()?;
-    let root = exe
-        .ancestors()
-        .skip(1)
-        .take(3)
-        .find(|p| p.join("books").is_dir())
-        .map(Path::to_owned)
-        .unwrap_or(env::current_dir()?);
     let mut args = env::args().skip(1);
-    let reader = Reader::new(root.join("books"));
-    if args.next().as_deref() == Some("--serve") {
+    let command = args.next();
+    if matches!(command.as_deref(), Some("--version" | "-V")) {
+        println!("Logophage {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    std::thread::spawn(protocol::fonts);
+    let books = match portable_books(&env::current_exe()?) {
+        Some(path) => path,
+        None => installed_books()?,
+    };
+    let reader = Reader::new(books);
+    if command.as_deref() == Some("--serve") {
         return serve(
             reader,
             args.next().unwrap_or_else(|| "41851".into()).parse()?,
@@ -249,6 +296,32 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_and_source_layouts_use_their_own_books() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let shelf = root.path().join("books");
+        fs::create_dir(&shelf)?;
+        for binary in ["logophage", "bin/logophage", "target/release/logophage"] {
+            assert_eq!(
+                portable_books(&root.path().join(binary)),
+                Some(shelf.clone())
+            );
+        }
+        let installed = root.path().join("lib/logophage/logophage");
+        assert_eq!(portable_books(&installed), None);
+        Ok(())
+    }
+
+    #[test]
+    fn live_reader_reports_the_package_version() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut reader = Reader::new(dir.path().to_owned());
+        let name = format!("Logophage/{}", env!("CARGO_PKG_VERSION"));
+        assert_eq!(reader.get("/alive").1, name.as_bytes());
+        assert!(reader.instance().starts_with(&format!("{name} ")));
+        Ok(())
+    }
 
     #[test]
     fn relaunch_reuses_only_the_same_library() -> Result<()> {
